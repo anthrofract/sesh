@@ -1,3 +1,15 @@
+mod cli;
+
+use clap::Parser;
+use cli::{Cli, Command};
+
 fn main() {
-    println!("Hello world!");
+    match Cli::parse().command {
+        Command::Ls => todo!(),
+        Command::New { .. } => todo!(),
+        Command::Open { .. } => todo!(),
+        Command::Close { .. } => todo!(),
+        Command::Rm { .. } => todo!(),
+        Command::Clone { .. } => todo!(),
+    }
 }
