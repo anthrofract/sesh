@@ -1,8 +1,8 @@
 //! A session is the tmux session of a workspace. The workspace exists on disk whether or not its
 //! session is running.
 
-use crate::project::Project;
-use anyhow::{Context, Result, bail};
+use crate::{command::run_captured, project::Project};
+use anyhow::{Context, Result};
 use std::{env, os::unix::process::CommandExt, path::Path, process::Command};
 
 /// Switches to the workspace's session, or attaches to it when outside tmux, starting it in the
@@ -72,14 +72,4 @@ fn create(name: &str, dir: &Path) -> Result<()> {
 /// Whether this process is running inside a tmux session.
 fn inside_tmux() -> bool {
     env::var_os("TMUX").is_some()
-}
-
-/// Runs a non-interactive tmux command with its output captured, and returns its stdout, or an
-/// error containing its stderr when it fails.
-fn run_captured(command: &mut Command) -> Result<String> {
-    let output = command.output().context("failed to run tmux")?;
-    if !output.status.success() {
-        bail!("tmux: {}", String::from_utf8_lossy(&output.stderr).trim());
-    }
-    String::from_utf8(output.stdout).context("tmux printed invalid UTF-8")
 }

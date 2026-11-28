@@ -1,3 +1,4 @@
+use crate::jj;
 use anyhow::{Context, Result, bail};
 use std::{
     fs, io,
@@ -38,7 +39,7 @@ impl Projects {
         for root in roots {
             let paths = entries(&root)?
                 .into_iter()
-                .filter(|path| path.join(DEFAULT_WORKSPACE).join(".jj").is_dir());
+                .filter(|path| jj::is_workspace(&path.join(DEFAULT_WORKSPACE)));
             for path in paths {
                 let name = dir_name(&path)?;
                 if let Some(other) = projects.iter().find(|project| project.name == name) {
@@ -67,6 +68,13 @@ impl Projects {
     pub fn get(&self, name: &str) -> Result<&Project> {
         self.0
             .iter()
+            .find(|project| project.name == name)
+            .with_context(|| format!("no project named {name}"))
+    }
+
+    pub fn get_mut(&mut self, name: &str) -> Result<&mut Project> {
+        self.0
+            .iter_mut()
             .find(|project| project.name == name)
             .with_context(|| format!("no project named {name}"))
     }
@@ -103,12 +111,16 @@ impl Project {
         Ok(self.path().join(name))
     }
 
-    /// Creates a jj workspace at `trunk()`.
+    /// Creates a jj workspace at trunk.
     pub fn add_workspace(&mut self, name: &str) -> Result<()> {
         if self.workspaces.iter().any(|workspace| workspace == name) {
             bail!("project {} already has a workspace {name}", self.name);
         }
-        // TODO: Create the jj workspace in the project's directory, starting at `trunk()`.
+        jj::add_workspace(
+            &self.default_workspace_path(),
+            name,
+            &self.path().join(name),
+        )?;
         self.workspaces.push(name.to_owned());
         sort_workspaces(&mut self.workspaces);
         Ok(())
@@ -119,10 +131,15 @@ impl Project {
         if name == DEFAULT_WORKSPACE {
             bail!("the default workspace can't be removed");
         }
-        self.workspace_path(name)?;
-        // TODO: Forget the jj workspace and delete its directory.
+        let dir = self.workspace_path(name)?;
+        jj::forget_workspace(&self.default_workspace_path(), name)?;
+        fs::remove_dir_all(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
         self.workspaces.retain(|workspace| workspace != name);
         Ok(())
+    }
+
+    fn default_workspace_path(&self) -> PathBuf {
+        self.path().join(DEFAULT_WORKSPACE)
     }
 
     /// The workspace containing `dir`, which must be a canonical path.
@@ -143,7 +160,7 @@ impl Project {
 fn discover_workspaces(dir: &Path) -> Result<Vec<String>> {
     let mut workspaces = Vec::new();
     for path in entries(dir)? {
-        if path.join(".jj").is_dir() {
+        if jj::is_workspace(&path) {
             workspaces.push(dir_name(&path)?);
         }
     }
@@ -254,5 +271,48 @@ mod tests {
                 .name(),
             "hashi-2"
         );
+    }
+
+    #[test]
+    fn adds_and_removes_workspaces() {
+        let root = TempDir::new().unwrap();
+        let default = root.path().join("demo").join(DEFAULT_WORKSPACE);
+        fs::create_dir_all(&default).unwrap();
+        let jj_workspaces = || {
+            let output = std::process::Command::new("jj")
+                .arg("-R")
+                .arg(&default)
+                .args(["workspace", "list", "-T", r#"name ++ "\n""#])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let init = std::process::Command::new("jj")
+            .args(["git", "init", "--colocate"])
+            .arg(&default)
+            .output()
+            .unwrap();
+        assert!(init.status.success(), "{init:?}");
+        let mut projects = Projects::discover(&[root.path().to_path_buf()]).unwrap();
+        let project = projects.get_mut("demo").unwrap();
+        let dir = project.path().join("brave-otter");
+
+        project.add_workspace("brave-otter").unwrap();
+
+        assert_eq!(
+            project.workspaces().collect::<Vec<_>>(),
+            ["default", "brave-otter"]
+        );
+        assert!(jj::is_workspace(&dir));
+        assert!(dir.join(".git").is_file(), "not colocated");
+        assert_eq!(jj_workspaces(), "brave-otter\ndefault\n");
+
+        project.remove_workspace("brave-otter").unwrap();
+
+        assert_eq!(project.workspaces().collect::<Vec<_>>(), ["default"]);
+        assert!(!dir.exists());
+        assert_eq!(jj_workspaces(), "default\n");
+        assert!(project.remove_workspace(DEFAULT_WORKSPACE).is_err());
     }
 }
