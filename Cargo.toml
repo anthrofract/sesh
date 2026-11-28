@@ -5,4 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 
 [dependencies]
+anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
