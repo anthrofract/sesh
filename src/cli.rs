@@ -18,9 +18,6 @@ pub enum Command {
         project: String,
         /// Name of the new workspace; randomly generated when omitted
         workspace: Option<String>,
-        /// Create the session without switching to it
-        #[arg(short, long)]
-        detach: bool,
     },
     /// Open a workspace's session, creating it if it isn't running
     Open {

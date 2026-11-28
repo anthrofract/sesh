@@ -24,19 +24,22 @@ impl Projects {
     /// Finds the projects in `roots`: directories containing a `default` jj workspace. Roots
     /// that don't exist are skipped, and a project name found in more than one root is an error.
     pub fn discover(roots: &[PathBuf]) -> Result<Self> {
+        let roots = roots
+            .iter()
+            .filter_map(|root| match root.canonicalize() {
+                Ok(root) => Some(Ok(root)),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => {
+                    Some(Err(err).with_context(|| format!("failed to read {}", root.display())))
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut projects: Vec<Project> = Vec::new();
         for root in roots {
-            let root = match root.canonicalize() {
-                Ok(root) => root,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => {
-                    return Err(err).with_context(|| format!("failed to read {}", root.display()));
-                }
-            };
-            for path in entries(&root)? {
-                if !path.join(DEFAULT_WORKSPACE).join(".jj").is_dir() {
-                    continue;
-                }
+            let paths = entries(&root)?
+                .into_iter()
+                .filter(|path| path.join(DEFAULT_WORKSPACE).join(".jj").is_dir());
+            for path in paths {
                 let name = dir_name(&path)?;
                 if let Some(other) = projects.iter().find(|project| project.name == name) {
                     bail!(
@@ -100,13 +103,33 @@ impl Project {
         Ok(self.path().join(name))
     }
 
+    /// Creates a jj workspace at `trunk()`.
+    pub fn add_workspace(&mut self, name: &str) -> Result<()> {
+        if self.workspaces.iter().any(|workspace| workspace == name) {
+            bail!("project {} already has a workspace {name}", self.name);
+        }
+        // TODO: Create the jj workspace in the project's directory, starting at `trunk()`.
+        self.workspaces.push(name.to_owned());
+        sort_workspaces(&mut self.workspaces);
+        Ok(())
+    }
+
+    /// Forgets the jj workspace and deletes its directory. The default workspace can't be removed.
+    pub fn remove_workspace(&mut self, name: &str) -> Result<()> {
+        if name == DEFAULT_WORKSPACE {
+            bail!("the default workspace can't be removed");
+        }
+        self.workspace_path(name)?;
+        // TODO: Forget the jj workspace and delete its directory.
+        self.workspaces.retain(|workspace| workspace != name);
+        Ok(())
+    }
+
     /// The workspace containing `dir`, which must be a canonical path.
     pub fn current_workspace(&self, dir: &Path) -> Option<&str> {
-        let Component::Normal(name) = self.relative(dir)?.components().next()? else {
-            return None;
-        };
+        let first = self.relative(dir)?.components().next()?;
         self.workspaces()
-            .find(|workspace| name == Path::new(workspace).as_os_str())
+            .find(|workspace| first == Component::Normal(workspace.as_ref()))
     }
 
     /// `dir` relative to the project's directory, if it's inside it.
@@ -124,12 +147,17 @@ fn discover_workspaces(dir: &Path) -> Result<Vec<String>> {
             workspaces.push(dir_name(&path)?);
         }
     }
+    sort_workspaces(&mut workspaces);
+    Ok(workspaces)
+}
+
+/// Sorts workspace names by name, with the default workspace first.
+fn sort_workspaces(workspaces: &mut [String]) {
     workspaces.sort_by(|a, b| {
         (a != DEFAULT_WORKSPACE)
             .cmp(&(b != DEFAULT_WORKSPACE))
             .then_with(|| a.cmp(b))
     });
-    Ok(workspaces)
 }
 
 fn entries(dir: &Path) -> Result<Vec<PathBuf>> {

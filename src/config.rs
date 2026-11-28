@@ -17,14 +17,12 @@ impl Config {
     pub fn load() -> Result<Self> {
         let home = env::home_dir().context("could not determine the home directory")?;
         let path = config_dir(&home).join("sesh").join("config.toml");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(err) => {
-                return Err(err).with_context(|| format!("failed to read {}", path.display()));
-            }
-        };
-        Self::parse(&text, &home).with_context(|| format!("invalid config {}", path.display()))
+        match fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text, &home)
+                .with_context(|| format!("invalid config {}", path.display())),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(err).with_context(|| format!("failed to read {}", path.display())),
+        }
     }
 
     fn parse(text: &str, home: &Path) -> Result<Self> {

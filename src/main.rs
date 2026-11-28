@@ -1,6 +1,7 @@
 mod cli;
 mod config;
 mod project;
+mod session;
 
 use anyhow::Result;
 use clap::Parser;
