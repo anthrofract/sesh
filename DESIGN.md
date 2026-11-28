@@ -1,0 +1,85 @@
+# sesh design
+
+`sesh` is a placeholder name.
+
+sesh is a Rust TUI and CLI for managing jj projects, their workspaces, and the tmux sessions and coding agents that run in them. It replaces the `tms` tmux sessionizer script and goes further: every session gets its own jj workspace, a predefined set of windows and panes, and optionally a coding agent that starts with an initial prompt.
+
+Inspiration: [majjit](https://github.com/anthrofract/majjit) for the TUI feel, [smth](https://github.com/amnn/smth) for jj-backed tmux session management.
+
+## Principles
+
+- Every action is available from both the CLI and the TUI. Both are thin layers over a shared core.
+- sesh shells out to `jj` and `tmux` instead of using libraries.
+- sesh targets tmux only. A later switch to [rex](https://www.superlogical.com/rex/docs/installation) is possible, but there is no multiplexer abstraction until then.
+- sesh keeps no state of its own. It derives everything from the directory layout, jj, and tmux.
+- Start simple and add features incrementally.
+
+## Model
+
+There are two levels of organization: projects, and the workspaces within each project.
+
+- A **root** is a directory listed in the config, such as `~/projects`, `~/repos`, or `~/work`.
+- A **project** is a jj repo, colocated with git, whose default workspace lives at `<root>/<project>/default`. Project names must be unique across all roots; a duplicate is an error. Only jj repos are supported.
+- A **workspace** is a jj workspace at `<root>/<project>/<workspace>`, a sibling of `default`. Secondary workspaces are colocated git worktrees. The directory name and the jj workspace name are always the same.
+- A **session** is the tmux session for one workspace, named `<project>/<workspace>`. Each workspace has at most one session, and each session belongs to exactly one workspace. Its working directory is the workspace.
+
+Example:
+
+```
+~/work/
+  hashi/
+    default/        # jj workspace "default", tmux session "hashi/default"
+    brave-otter/    # jj workspace "brave-otter", tmux session "hashi/brave-otter"
+~/projects/
+  configs/
+    default/
+```
+
+The `default` workspace holds the repo itself, so it cannot be removed.
+
+## Operations
+
+- **New workspace**: create a workspace at `trunk()`, or at a chosen revision, then open its session. The name is a random petname-style name such as `brave-otter` unless one is given. An initial agent prompt can be given.
+- **Open**: create the workspace's session from the layout if it is not running, then switch to it, or attach when outside tmux.
+- **Close**: kill the session and keep the workspace.
+- **Remove**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that removing the session you are in still completes. There are no safety checks for now.
+- **Clone**: clone a git repo as a colocated jj repo into `<root>/<project>/default`.
+- **List**: show projects, workspaces, sessions, and agent status. The CLI can output this in a machine-readable form.
+
+## Configuration
+
+A user TOML config file defines:
+
+- The roots to search for projects.
+- The session layout: the windows to create, the panes in each window, and the command each pane runs. A pane without a command is a plain shell.
+- Per pane, an optional reopen command, used when opening an existing workspace whose session is not running. It defaults to the pane's normal command.
+- Which pane is the agent, and where the initial prompt goes in its command.
+
+## Agents
+
+The main agent feature is launching an agent such as omp in a pane of the session, optionally with an initial prompt that it starts processing immediately. A single command can create a workspace, open its session, and start the agent working on a task.
+
+sesh tracks agent status (idle, working, blocked, done, error) through OSC 7501, the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status). tmux records each pane's status and exposes it as pane formats, which sesh reads. This needs a tmux build with OSC 7501 support; tmux 3.8 lacks it. sesh tags the agent pane when it creates the session, so it can tell the agent apart from shells, majjit, and other programs.
+
+## TUI
+
+- Feels like majjit: multi-key command sequences with transient-menu style help popups.
+- Shows projects with their workspaces, including whether each session is running and the agent's status.
+- Refreshes live, gathering data in the background so the UI never blocks.
+- Works either run ad hoc, for example in a tmux popup, or kept open in a persistent session. The design does not assume either.
+
+## Plan
+
+1. Config, project and workspace discovery, and the core CLI operations: list, new, open, close, remove, with session layouts.
+2. The TUI.
+3. Agent status tracking and initial prompts.
+4. Clone.
+
+## Deferred
+
+- Safety checks before removing a workspace, such as unpushed changes.
+- Post-create hooks and copying untracked files, such as `.env`, into new workspaces.
+- Per-project layouts.
+- Disk usage per workspace.
+- Detailed TUI design.
+- Supporting rex.

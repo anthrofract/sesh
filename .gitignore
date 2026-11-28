@@ -1,0 +1,14 @@
+# Ignore everything by default
+*
+
+!.gitignore
+!Cargo.lock
+!Cargo.toml
+!DESIGN.md
+!Justfile
+!LICENSE
+!README.md
+!flake.lock
+!flake.nix
+!src/
+!src/**
