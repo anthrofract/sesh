@@ -5,11 +5,47 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Absolute, with `~` expanded.
     pub roots: Vec<PathBuf>,
+    /// The layout of new sessions.
+    pub windows: Vec<Window>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            roots: Vec::new(),
+            windows: vec![Window {
+                panes: vec![Pane::Shell { command: None }],
+            }],
+        }
+    }
+}
+
+/// Its panes are equal-width columns, left to right.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    pub panes: Vec<Pane>,
+}
+
+/// Without a command, a shell pane is a plain shell.
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Pane {
+    Shell { command: Option<String> },
+    Agent { agent: AgentPane },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPane {
+    pub command: String,
+    /// Replaces `command` when starting with a prompt, which is in `$SESH_PROMPT`.
+    pub prompt_command: String,
 }
 
 impl Config {
@@ -31,6 +67,17 @@ impl Config {
             .iter()
             .map(|root| expand_root(root, home))
             .collect::<Result<_>>()?;
+        let panes = config.windows.iter().flat_map(|window| &window.panes);
+        let agents = panes.filter(|pane| matches!(pane, Pane::Agent { .. }));
+        if config.windows.is_empty() {
+            bail!("windows must not be empty");
+        }
+        if config.windows.iter().any(|window| window.panes.is_empty()) {
+            bail!("every window needs at least one pane");
+        }
+        if agents.count() > 1 {
+            bail!("at most one pane can be the agent");
+        }
         Ok(config)
     }
 }
@@ -75,5 +122,64 @@ mod tests {
     fn rejects_relative_roots() {
         assert!(Config::parse(r#"roots = ["work"]"#, Path::new("/home/me")).is_err());
         assert!(Config::parse(r#"roots = ["~work"]"#, Path::new("/home/me")).is_err());
+    }
+
+    #[test]
+    fn parses_layouts() {
+        let config = Config::parse(
+            r#"
+            [[windows]]
+            panes = [{ command = "nvim" }]
+
+            [[windows]]
+            panes = [
+              {},
+              { agent = { command = "omp", prompt_command = "omp $env.SESH_PROMPT" } },
+            ]
+            "#,
+            Path::new("/home/me"),
+        )
+        .unwrap();
+        let [first, second] = &config.windows[..] else {
+            panic!("expected 2 windows");
+        };
+        assert!(matches!(&first.panes[0], Pane::Shell { command: Some(c) } if c == "nvim"));
+        assert!(matches!(second.panes[0], Pane::Shell { command: None }));
+        let Pane::Agent { agent } = &second.panes[1] else {
+            panic!("expected the agent pane");
+        };
+        assert_eq!(agent.command, "omp");
+        assert_eq!(agent.prompt_command, "omp $env.SESH_PROMPT");
+    }
+
+    #[test]
+    fn defaults_to_one_shell() {
+        let config = Config::parse("", Path::new("/home/me")).unwrap();
+        let [window] = &config.windows[..] else {
+            panic!("expected 1 window");
+        };
+        let [pane] = &window.panes[..] else {
+            panic!("expected 1 pane");
+        };
+        assert!(matches!(pane, Pane::Shell { command: None }));
+    }
+
+    #[test]
+    fn rejects_invalid_layouts() {
+        let agent = r#"{ agent = { command = "omp", prompt_command = "omp" } }"#;
+        let invalid = [
+            "windows = []".to_owned(),
+            "windows = [{ panes = [] }]".to_owned(),
+            format!("windows = [{{ panes = [{agent}, {agent}] }}]"),
+            r#"windows = [{ panes = [{ agent = { prompt_command = "omp" } }] }]"#.to_owned(),
+            r#"windows = [{ panes = [{ command = "nvim", agent = { command = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
+            r#"windows = [{ panes = [{ comand = "nvim" }] }]"#.to_owned(),
+        ];
+        for text in invalid {
+            assert!(
+                Config::parse(&text, Path::new("/home/me")).is_err(),
+                "{text}"
+            );
+        }
     }
 }

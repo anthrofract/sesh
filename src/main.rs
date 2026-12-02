@@ -12,7 +12,6 @@ use clap::{Parser, Subcommand};
 use config::Config;
 use project::{DEFAULT_WORKSPACE, Projects};
 use serde::Serialize;
-use std::path::PathBuf;
 
 /// Runs sesh
 #[derive(Debug, Parser)]
@@ -67,13 +66,13 @@ fn main() -> Result<()> {
     }
     let config = Config::load()?;
     match cli.command {
-        None => tui::run(config.roots),
-        Some(command) => run_command(command, &config.roots),
+        None => tui::run(config),
+        Some(command) => run_command(command, &config),
     }
 }
 
-fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
-    let mut projects = Projects::discover(roots)?;
+fn run_command(command: Command, config: &Config) -> Result<()> {
+    let mut projects = Projects::discover(&config.roots)?;
     match command {
         Command::Ls => print_json(&actions::list(&projects)?)?,
         Command::New { project, workspace } => print_json(&actions::new_workspace(
@@ -82,7 +81,7 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
         )?)?,
         Command::Open { project, workspace } => {
             let workspace = workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE);
-            actions::open(projects.get(&project)?, workspace)?;
+            actions::open(projects.get(&project)?, workspace, &config.windows)?;
         }
         Command::Delete { project, workspace } => {
             actions::delete_workspace(projects.get_mut(&project)?, &workspace)?;

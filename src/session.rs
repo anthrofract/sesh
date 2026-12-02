@@ -2,15 +2,25 @@
 
 use crate::{
     command::run_captured,
+    config::{Pane, Window},
     project::{Project, Projects},
 };
 use anyhow::{Context, Result, bail};
 use std::{collections::HashSet, env, os::unix::process::CommandExt, path::Path, process::Command};
 
-pub fn open(project: &Project, workspace: &str) -> Result<()> {
+const PROMPT_VARIABLE: &str = "SESH_PROMPT";
+const AGENT_OPTION: &str = "@sesh-agent";
+
+/// Starts the session from `windows` if it isn't running, giving the agent `prompt`.
+pub fn open(
+    project: &Project,
+    workspace: &str,
+    windows: &[Window],
+    prompt: Option<&str>,
+) -> Result<()> {
     let name = name(project, workspace);
     if !exists(&name)? {
-        create(&name, &project.workspace_path(workspace)?)?;
+        create(&name, &project.workspace_path(workspace)?, windows, prompt)?;
     }
     if inside_tmux() {
         tmux(&["switch-client", "-t", &target(&name)])?;
@@ -120,8 +130,64 @@ fn exists(name: &str) -> Result<bool> {
     Ok(output.status.success())
 }
 
-fn create(name: &str, dir: &Path) -> Result<()> {
+/// Types each command into its pane's shell, so quitting the command leaves a shell. Focuses the
+/// agent pane, or else the last pane.
+fn create(name: &str, dir: &Path, windows: &[Window], prompt: Option<&str>) -> Result<()> {
     let dir = dir.to_str().context("workspace path is not valid UTF-8")?;
-    tmux(&["new-session", "-d", "-s", name, "-c", dir])?;
+    let session = format!("{}:", target(name));
+    let mut panes: Vec<(String, &Pane)> = Vec::new();
+    for (index, window) in windows.iter().enumerate() {
+        let first = panes.len();
+        for pane in &window.panes {
+            let agent = matches!(pane, Pane::Agent { .. });
+            let env = prompt
+                .filter(|_| agent)
+                .map(|prompt| format!("{PROMPT_VARIABLE}={prompt}"));
+            let split = panes.len() > first;
+            let mut args = match (index, panes.last()) {
+                (_, Some((previous, _))) if split => vec!["split-window", "-h", "-t", previous],
+                (0, _) => vec!["new-session", "-d", "-s", name],
+                _ => vec!["new-window", "-t", &session],
+            };
+            args.extend(["-c", dir, "-P", "-F", "#{pane_id}"]);
+            if let Some(env) = &env {
+                args.extend(["-e", env]);
+            }
+            let id = tmux(&args)?.trim().to_owned();
+            // `new-session -e` sets the variable for the whole session, not just this pane.
+            if index == 0 && !split && env.is_some() {
+                tmux(&[
+                    "set-environment",
+                    "-t",
+                    &target(name),
+                    "-u",
+                    PROMPT_VARIABLE,
+                ])?;
+            }
+            panes.push((id, pane));
+        }
+        tmux(&["select-layout", "-t", &panes[first].0, "even-horizontal"])?;
+    }
+    for (id, pane) in &panes {
+        let command = match (pane, prompt) {
+            (Pane::Shell { command }, _) => command.as_ref(),
+            (Pane::Agent { agent }, None) => Some(&agent.command),
+            (Pane::Agent { agent }, Some(_)) => Some(&agent.prompt_command),
+        };
+        if let Some(command) = command {
+            tmux(&["send-keys", "-t", id, "-l", command])?;
+            tmux(&["send-keys", "-t", id, "Enter"])?;
+        }
+        if matches!(pane, Pane::Agent { .. }) {
+            tmux(&["set-option", "-p", "-t", id, AGENT_OPTION, "1"])?;
+        }
+    }
+    let (focus, _) = panes
+        .iter()
+        .find(|(_, pane)| matches!(pane, Pane::Agent { .. }))
+        .or(panes.last())
+        .context("the layout has no panes")?;
+    tmux(&["select-window", "-t", focus])?;
+    tmux(&["select-pane", "-t", focus])?;
     Ok(())
 }

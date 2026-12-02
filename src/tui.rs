@@ -5,6 +5,7 @@ mod view;
 
 use crate::{
     actions,
+    config::Config,
     error::UserError,
     project::{Project, Projects, repo_name},
     session,
@@ -26,7 +27,7 @@ use terminal::Terminal;
 use view::view;
 
 struct Model {
-    roots: Vec<PathBuf>,
+    config: Config,
     projects: Projects,
     running: HashSet<String>,
     rows: Vec<Row>,
@@ -110,9 +111,9 @@ enum Row {
 }
 
 impl Model {
-    fn new(roots: Vec<PathBuf>) -> Result<Self> {
+    fn new(config: Config) -> Result<Self> {
         let mut model = Self {
-            roots,
+            config,
             projects: Projects::default(),
             running: HashSet::new(),
             rows: Vec::new(),
@@ -137,7 +138,7 @@ impl Model {
             .select_after_load
             .take()
             .or_else(|| self.selected().cloned());
-        self.projects = Projects::discover(&self.roots)?;
+        self.projects = Projects::discover(&self.config.roots)?;
         self.running = session::running(&self.projects)?;
         self.session = session::current(&self.projects)?;
         self.build_rows(selected);
@@ -256,8 +257,8 @@ enum Message {
     Find { open: bool },
 }
 
-pub fn run(roots: Vec<PathBuf>) -> Result<()> {
-    let mut model = Model::new(roots)?;
+pub fn run(config: Config) -> Result<()> {
+    let mut model = Model::new(config)?;
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
@@ -465,7 +466,8 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         }
         Message::Open => match model.selected().cloned() {
             Some(Row::Workspace { project, workspace }) => {
-                actions::open(model.projects.get(&project)?, &workspace)?;
+                let project = model.projects.get(&project)?;
+                actions::open(project, &workspace, &model.config.windows)?;
                 Some(Message::Quit)
             }
             Some(Row::Group(_)) => bail!(invalid_selection()),

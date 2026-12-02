@@ -51,9 +51,20 @@ The `default` workspace holds the repo itself, so it cannot be deleted.
 A user TOML config file defines:
 
 - The roots to search for projects.
-- The session layout: the windows to create, the panes in each window, and the command each pane runs. A pane without a command is a plain shell.
+- The session layout: the windows to create, in order. Each window's panes are equal-width columns, left to right. sesh types each pane's command into its shell, so quitting the command leaves a shell. A pane without a command is a plain shell, and without a layout a session is one shell.
 - Per pane, an optional reopen command, used when opening an existing workspace whose session is not running. It defaults to the pane's normal command.
-- Which pane is the agent, and where the initial prompt goes in its command.
+- At most one agent pane, which needs a command and a prompt command. When a session starts with a prompt, sesh sets `SESH_PROMPT` in the agent pane only and types the prompt command instead, which reads the variable in the shell's own syntax, such as `omp $env.SESH_PROMPT` in Nushell. New sessions focus the agent pane, or else the last pane.
+
+```toml
+[[windows]]
+panes = [{ command = "nvim" }]
+
+[[windows]]
+panes = [
+  { command = "majjit" },
+  { agent = { command = "omp", prompt_command = "omp $env.SESH_PROMPT" } },
+]
+```
 
 ## Agents
 

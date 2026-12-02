@@ -1,6 +1,7 @@
 //! User actions, combining jj workspaces with their tmux sessions.
 
 use crate::{
+    config::Window,
     project::{Project, Projects},
     session,
 };
@@ -68,8 +69,8 @@ pub fn new_workspace(project: &mut Project, workspace: Option<&str>) -> Result<W
     WorkspaceInfo::new(project, &workspace, false)
 }
 
-pub fn open(project: &Project, workspace: &str) -> Result<()> {
-    session::open(project, workspace)
+pub fn open(project: &Project, workspace: &str, windows: &[Window]) -> Result<()> {
+    session::open(project, workspace, windows, None)
 }
 
 /// Kills the session last, so deleting the workspace sesh runs in still completes.
