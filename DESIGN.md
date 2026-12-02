@@ -42,6 +42,7 @@ The `default` workspace holds the repo itself, so it cannot be deleted.
 
 - **New**: create a workspace at `trunk()`, or at a chosen revision, without starting its session. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
 - **Open**: create the workspace's session from the layout if it is not running, then switch to it.
+- **Start**: create the workspace's session from the layout in the background, optionally giving the agent an initial prompt, without switching to it. It fails if the session is already running, or if a prompt is given but no agent pane is configured.
 - **Delete**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that deleting the workspace you are in still completes. There are no safety checks for now.
 - **Clone**: clone a git repo as a colocated jj repo into `<root>/<project>/default`, without starting its session. The root must be one of the configured roots, named by its directory name. The project name defaults to the repo name in the URL.
 - **List**: show projects, workspaces, sessions, and agent status.

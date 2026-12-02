@@ -33,6 +33,7 @@ impl CommandTree {
         let c = KeyCode::Char('c');
         let d = KeyCode::Char('d');
         let n = KeyCode::Char('n');
+        let s = KeyCode::Char('s');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
         tree.bind(
             "Commands",
@@ -66,6 +67,19 @@ impl CommandTree {
             "Repo with custom name",
             &[c, KeyCode::Char('C')],
             Some(Message::Clone { named: true }),
+        );
+        tree.bind("Commands", "Start", &[s], None);
+        tree.bind(
+            "Start",
+            "Session with prompt",
+            &[s, s],
+            Some(Message::Start { prompt: true }),
+        );
+        tree.bind(
+            "Start",
+            "Session",
+            &[s, KeyCode::Char('S')],
+            Some(Message::Start { prompt: false }),
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind("Delete", "Sessions", &[d, d], Some(Message::DeleteSession));

@@ -27,19 +27,29 @@ enum Command {
     Tui,
     /// List workspaces
     Ls,
-    /// Make a new workspace and print it
+    /// Create a new workspace
     New {
         /// Project for the new workspace
         project: String,
-        /// Name of the new workspace; randomly generated when omitted
+        /// Name of the new workspace, randomly generated when omitted
         workspace: Option<String>,
     },
-    /// Open a workspace's session, creating it if it isn't running. Outside tmux, attach to it
+    /// Open a workspace's session, creating it if it isn't running
     Open {
         /// Project of the workspace
         project: String,
         /// Workspace to open; the default workspace when omitted
         workspace: Option<String>,
+    },
+    /// Start a workspace's session
+    Start {
+        /// Project of the workspace
+        project: String,
+        /// Workspace to start
+        workspace: String,
+        /// Prompt for the agent pane
+        #[arg(long)]
+        prompt: Option<String>,
     },
     /// Delete a workspace and close its session
     Delete {
@@ -48,7 +58,7 @@ enum Command {
         /// Workspace to delete
         workspace: String,
     },
-    /// Clone a git repo as a new project, without starting its session
+    /// Clone a git repo as a new project
     Clone {
         /// URL of the git repo
         url: String,
@@ -82,6 +92,16 @@ fn main() -> Result<()> {
             let projects = Projects::discover(&config.roots)?;
             let workspace = workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE);
             actions::open(projects.get(&project)?, workspace, &config.windows)?;
+        }
+        Command::Start {
+            project,
+            workspace,
+            prompt,
+        } => {
+            let projects = Projects::discover(&config.roots)?;
+            let project = projects.get(&project)?;
+            let info = actions::start(project, &workspace, &config.windows, prompt.as_deref())?;
+            print_json(&info)?;
         }
         Command::Delete { project, workspace } => {
             let mut projects = Projects::discover(&config.roots)?;

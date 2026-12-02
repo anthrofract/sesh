@@ -3,6 +3,7 @@
 use crate::{
     command::run_captured,
     config::{Pane, Window},
+    error::UserError,
     project::{Project, Projects},
 };
 use anyhow::{Context, Result, bail};
@@ -11,16 +12,11 @@ use std::{collections::HashSet, env, os::unix::process::CommandExt, path::Path, 
 const PROMPT_VARIABLE: &str = "SESH_PROMPT";
 const AGENT_OPTION: &str = "@sesh-agent";
 
-/// Starts the session from `windows` if it isn't running, giving the agent `prompt`.
-pub fn open(
-    project: &Project,
-    workspace: &str,
-    windows: &[Window],
-    prompt: Option<&str>,
-) -> Result<()> {
+/// Starts the session from `windows` if it isn't running, then switches to it.
+pub fn open(project: &Project, workspace: &str, windows: &[Window]) -> Result<()> {
     let name = name(project, workspace);
     if !exists(&name)? {
-        create(&name, &project.workspace_path(workspace)?, windows, prompt)?;
+        create(&name, &project.workspace_path(workspace)?, windows, None)?;
     }
     if inside_tmux() {
         tmux(&["switch-client", "-t", &target(&name)])?;
@@ -28,6 +24,21 @@ pub fn open(
         attach(&name)?;
     }
     Ok(())
+}
+
+/// Starts the session from `windows` in the background, giving the agent `prompt`.
+pub fn start(
+    project: &Project,
+    workspace: &str,
+    windows: &[Window],
+    prompt: Option<&str>,
+) -> Result<()> {
+    let name = name(project, workspace);
+    if exists(&name)? {
+        let id = project.workspace_id(workspace);
+        bail!(UserError(format!("Session '{id}' is already running.")));
+    }
+    create(&name, &project.workspace_path(workspace)?, windows, prompt)
 }
 
 pub fn close(project: &Project, workspace: &str) -> Result<bool> {

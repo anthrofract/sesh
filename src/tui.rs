@@ -66,6 +66,7 @@ enum InputAction {
     DeleteProject { project: String },
     DeleteSessions { project: String },
     Find { open: bool },
+    Start { project: String, workspace: String },
 }
 
 impl Input {
@@ -255,6 +256,7 @@ enum Message {
     RightClick(Position),
     ToggleFold,
     Find { open: bool },
+    Start { prompt: bool },
 }
 
 pub fn run(config: Config) -> Result<()> {
@@ -495,6 +497,20 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.panel = Some(Panel::Input(Box::new(input)));
             None
         }
+        Message::Start { prompt } => match model.selected().cloned() {
+            Some(Row::Workspace { project, workspace }) if prompt => {
+                let id = model.projects.get(&project)?.workspace_id(&workspace);
+                let action = InputAction::Start { project, workspace };
+                let input = Input::new(format!("Prompt for '{id}'"), "", action);
+                model.panel = Some(Panel::Input(Box::new(input)));
+                None
+            }
+            Some(Row::Workspace { project, workspace }) => {
+                start_session(model, &project, &workspace, None)?
+            }
+            Some(_) => bail!(invalid_selection()),
+            None => None,
+        },
         Message::SubmitInput => match model.panel.take() {
             Some(Panel::Input(input)) => match (input.value(), input.action) {
                 (None, _) => None,
@@ -566,6 +582,9 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                         None
                     }
                 }
+                (Some(prompt), InputAction::Start { project, workspace }) => {
+                    start_session(model, &project, &workspace, Some(&prompt))?
+                }
             },
             _ => None,
         },
@@ -631,6 +650,21 @@ fn confirmed(answer: &str) -> bool {
 
 fn invalid_selection() -> UserError {
     UserError("Invalid selection.".to_owned())
+}
+
+fn start_session(
+    model: &mut Model,
+    project: &str,
+    workspace: &str,
+    prompt: Option<&str>,
+) -> Result<Option<Message>> {
+    let project = model.projects.get(project)?;
+    let workspace = actions::start(project, workspace, &model.config.windows, prompt)?;
+    model.panel = Some(Panel::Output(format!(
+        "Started session '{}'.",
+        workspace.id
+    )));
+    Ok(Some(Message::Refresh))
 }
 
 fn new_workspace(

@@ -1,11 +1,12 @@
 //! User actions, combining jj workspaces with their tmux sessions.
 
 use crate::{
-    config::Window,
+    config::{Pane, Window},
+    error::UserError,
     project::{Project, Projects},
     session,
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::Serialize;
 use std::{collections::HashSet, path::PathBuf};
 
@@ -70,7 +71,21 @@ pub fn new_workspace(project: &mut Project, workspace: Option<&str>) -> Result<W
 }
 
 pub fn open(project: &Project, workspace: &str, windows: &[Window]) -> Result<()> {
-    session::open(project, workspace, windows, None)
+    session::open(project, workspace, windows)
+}
+
+pub fn start(
+    project: &Project,
+    workspace: &str,
+    windows: &[Window],
+    prompt: Option<&str>,
+) -> Result<WorkspaceInfo> {
+    let mut panes = windows.iter().flat_map(|window| &window.panes);
+    if prompt.is_some() && !panes.any(|pane| matches!(pane, Pane::Agent { .. })) {
+        bail!(UserError("No agent pane is configured.".to_owned()));
+    }
+    session::start(project, workspace, windows, prompt)?;
+    WorkspaceInfo::new(project, workspace, true)
 }
 
 /// Kills the session last, so deleting the workspace sesh runs in still completes.
