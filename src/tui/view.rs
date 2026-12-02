@@ -173,17 +173,9 @@ fn help_text(groups: &[HelpGroup]) -> Text<'static> {
 }
 
 fn header(model: &Model) -> Line<'static> {
-    let workspaces: usize = model
-        .projects
-        .list()
-        .iter()
-        .map(|project| project.workspaces().len())
-        .sum();
     Line::from_iter(
         [
             ("session", model.session.clone()),
-            ("projects", model.projects.list().len().to_string()),
-            ("workspaces", workspaces.to_string()),
             ("running", model.running.len().to_string()),
         ]
         .into_iter()
@@ -216,12 +208,16 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
             }
             Row::Workspace { project, workspace } => {
                 let id = model.project(project).workspace_id(workspace);
-                let running = if model.running.contains(&id) {
+                let current = id == model.session;
+                let dot = if current {
+                    "●".blue()
+                } else if model.running.contains(&id) {
                     "●".light_green()
                 } else {
                     "○".into()
                 };
-                Line::from(vec!["      ".into(), running, " ".into(), id.into()])
+                let label = if current { id.bold() } else { id.into() };
+                Line::from(vec!["      ".into(), dot, " ".into(), label])
             }
         })
         .collect()
