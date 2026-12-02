@@ -9,6 +9,8 @@ use ratatui::{
         execute,
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
+    style::Stylize,
+    text::Line,
     widgets::List,
 };
 use std::{
@@ -22,10 +24,19 @@ pub fn run(projects: &Projects) -> Result<()> {
     let home = env::home_dir().context("could not determine the home directory")?;
     let mut rows = Vec::new();
     for project in actions::list(projects)? {
-        rows.push(tilde(&project.path, &home));
+        rows.push(Line::from(tilde(&project.path, &home).blue()));
         for workspace in project.workspaces {
-            let running = if workspace.running { "✓" } else { "✗" };
-            rows.push(format!("  {running} {}", workspace.name));
+            let running = if workspace.running {
+                "✓".green()
+            } else {
+                "✗".red()
+            };
+            rows.push(Line::from(vec![
+                "  ".into(),
+                running,
+                " ".into(),
+                workspace.name.yellow(),
+            ]));
         }
     }
     let mut terminal = Terminal::new()?;
