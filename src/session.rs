@@ -25,6 +25,11 @@ pub fn close(project: &Project, workspace: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether the workspace's session is running.
+pub fn is_running(project: &Project, workspace: &str) -> Result<bool> {
+    exists(&name(project, workspace))
+}
+
 /// Fails unless sesh is running inside tmux, which every command requires.
 pub fn ensure_inside_tmux() -> Result<()> {
     if env::var_os("TMUX").is_none() {

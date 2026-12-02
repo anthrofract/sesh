@@ -1,4 +1,4 @@
-use crate::project::Project;
+use crate::{project::Project, session};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -66,6 +66,8 @@ pub struct WorkspaceOutput {
     project: String,
     workspace: String,
     path: PathBuf,
+    /// Whether the workspace's tmux session is running.
+    running: bool,
 }
 
 impl WorkspaceOutput {
@@ -76,6 +78,7 @@ impl WorkspaceOutput {
             project: project.name().to_owned(),
             workspace: workspace.to_owned(),
             path: project.workspace_path(workspace)?,
+            running: session::is_running(project, workspace)?,
         })
     }
 }

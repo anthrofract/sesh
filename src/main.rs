@@ -32,8 +32,8 @@ fn main() -> Result<()> {
             let project = projects.get_mut(&project)?;
             let workspace = workspace.unwrap_or_else(|| project.unused_workspace_name());
             project.add_workspace(&workspace)?;
-            cli::print_json(&WorkspaceOutput::new(project, &workspace)?)?;
             session::open(project, &workspace)?;
+            cli::print_json(&WorkspaceOutput::new(project, &workspace)?)?;
         }
         Command::Open { project, workspace } => {
             session::open(projects.get(&project)?, &workspace)?;
