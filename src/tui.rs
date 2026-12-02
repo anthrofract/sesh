@@ -133,7 +133,7 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
-        let mut next = read_key()?.and_then(|key| message(&model.commands, key));
+        let mut next = read_key()?.and_then(|key| message(&mut model, key));
         while let Some(message) = next {
             next = update(&mut model, message)?;
         }
@@ -149,15 +149,22 @@ const NAVIGATION_HELP: [(&str, &str); 5] = [
     ("q", "Quit"),
 ];
 
-/// Navigation keys are handled before the command tree, so they always work.
-fn message(commands: &CommandTree, key: KeyCode) -> Option<Message> {
+/// Navigation keys are handled before the command tree, so they always work. Commands from the tree
+/// close the panel.
+fn message(model: &mut Model, key: KeyCode) -> Option<Message> {
     match key {
         KeyCode::Char('q') => Some(Message::Quit),
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
         KeyCode::Char('?') => Some(Message::ShowHelp),
         KeyCode::Esc => Some(Message::ClosePanel),
-        _ => commands.message(&[key]),
+        _ => {
+            let message = model.commands.message(&[key]);
+            if message.is_some() {
+                model.panel = None;
+            }
+            message
+        }
     }
 }
 
