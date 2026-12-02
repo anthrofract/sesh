@@ -217,10 +217,14 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                     "○".into()
                 };
                 let title = model.running.get(&id).cloned().flatten();
+                let description = model.descriptions.get(&id).cloned();
                 let label = if current { id.bold() } else { id.into() };
                 let mut spans = vec!["      ".into(), dot, " ".into(), label];
+                if let Some(description) = description {
+                    spans.extend(["  ".into(), description.green()]);
+                }
                 if let Some(title) = title {
-                    spans.extend([" ".into(), title.magenta()]);
+                    spans.extend(["  ".into(), title.magenta()]);
                 }
                 Line::from(spans)
             }

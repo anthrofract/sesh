@@ -34,6 +34,8 @@ struct Model {
     config: Config,
     projects: Projects,
     running: HashMap<String, Option<String>>,
+    /// Working-copy descriptions by workspace id.
+    descriptions: HashMap<String, String>,
     rows: Vec<Row>,
     folded: HashSet<String>,
     folded_groups: HashSet<Group>,
@@ -121,6 +123,7 @@ impl Model {
             config,
             projects: Projects::default(),
             running: HashMap::new(),
+            descriptions: HashMap::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
             folded_groups: HashSet::from([Group::Inactive]),
@@ -147,6 +150,15 @@ impl Model {
         let sessions = session::sessions(&self.projects)?;
         self.running = sessions.running;
         self.session = sessions.current;
+        self.descriptions = self
+            .projects
+            .list()
+            .iter()
+            .map(Project::descriptions)
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         self.build_rows(selected);
         Ok(())
     }
