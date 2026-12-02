@@ -24,6 +24,8 @@ struct Model {
     list: ListState,
     commands: CommandTree,
     panel: Option<Panel>,
+    popup: bool,
+    quit: bool,
 }
 
 enum Panel {
@@ -41,23 +43,33 @@ enum Row {
 }
 
 impl Model {
-    fn new(projects: &Projects) -> Result<Self> {
-        let rows = load_rows(projects)?;
-        let session = session::current(projects)?;
-        let current = rows
-            .iter()
-            .position(
-                |row| matches!(row, Row::Workspace { workspace, .. } if workspace.id == session),
-            )
-            .unwrap_or(0);
-        Ok(Self {
-            rows,
-            session,
+    fn new(projects: &Projects, popup: bool) -> Result<Self> {
+        let mut model = Self {
+            rows: Vec::new(),
+            session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
-            list: ListState::default().with_selected(Some(current)),
+            list: ListState::default(),
             commands: CommandTree::new(),
             panel: None,
-        })
+            popup,
+            quit: false,
+        };
+        model.refresh(projects)?;
+        let current = model
+            .rows
+            .iter()
+            .position(
+                |row| matches!(row, Row::Workspace { workspace, .. } if workspace.id == model.session),
+            )
+            .unwrap_or(0);
+        model.list.select(Some(current));
+        Ok(model)
+    }
+
+    fn refresh(&mut self, projects: &Projects) -> Result<()> {
+        self.rows = load_rows(projects)?;
+        self.session = session::current(projects)?;
+        Ok(())
     }
 }
 
@@ -88,30 +100,17 @@ enum Message {
     Open,
 }
 
-enum Exit {
-    Quit,
-    Open { project: String, workspace: String },
-}
-
-pub fn run(projects: &Projects) -> Result<()> {
-    let mut model = Model::new(projects)?;
-    match tui_loop(&mut model)? {
-        Exit::Quit => Ok(()),
-        Exit::Open { project, workspace } => actions::open(projects, &project, &workspace),
-    }
-}
-
-fn tui_loop(model: &mut Model) -> Result<Exit> {
+pub fn run(projects: &Projects, popup: bool) -> Result<()> {
+    let mut model = Model::new(projects, popup)?;
     let mut terminal = Terminal::new()?;
-    loop {
-        terminal.draw(|frame| view(model, frame))?;
-        if let Some(exit) = read_key()?
-            .and_then(|key| message(&model.commands, key))
-            .and_then(|m| update(model, m))
-        {
-            break Ok(exit);
+    while !model.quit {
+        terminal.draw(|frame| view(&mut model, frame))?;
+        let mut next = read_key()?.and_then(|key| message(&model.commands, key));
+        while let Some(message) = next {
+            next = update(&mut model, projects, message)?;
         }
     }
+    Ok(())
 }
 
 const NAVIGATION_HELP: [(&str, &str); 5] = [
@@ -134,9 +133,13 @@ fn message(commands: &CommandTree, key: KeyCode) -> Option<Message> {
     }
 }
 
-fn update(model: &mut Model, message: Message) -> Option<Exit> {
-    match message {
-        Message::Quit => Some(Exit::Quit),
+/// Returns a follow-up message to handle next, if any.
+fn update(model: &mut Model, projects: &Projects, message: Message) -> Result<Option<Message>> {
+    let next = match message {
+        Message::Quit => {
+            model.quit = true;
+            None
+        }
         Message::MoveDown => {
             model.list.select_next();
             None
@@ -162,18 +165,32 @@ fn update(model: &mut Model, message: Message) -> Option<Exit> {
             model.panel = None;
             None
         }
-        Message::Open => match model
-            .list
-            .selected()
-            .and_then(|index| model.rows.get(index))
-        {
-            Some(Row::Workspace { project, workspace }) => Some(Exit::Open {
-                project: project.clone(),
-                workspace: workspace.name.clone(),
-            }),
-            _ => None,
-        },
-    }
+        Message::Open => {
+            let selected = match model
+                .list
+                .selected()
+                .and_then(|index| model.rows.get(index))
+            {
+                Some(Row::Workspace { project, workspace }) => {
+                    Some((project.clone(), workspace.name.clone()))
+                }
+                _ => None,
+            };
+            match selected {
+                Some((project, workspace)) => {
+                    actions::open(projects, &project, &workspace)?;
+                    if model.popup {
+                        Some(Message::Quit)
+                    } else {
+                        model.refresh(projects)?;
+                        None
+                    }
+                }
+                None => None,
+            }
+        }
+    };
+    Ok(next)
 }
 
 fn read_key() -> Result<Option<KeyCode>> {

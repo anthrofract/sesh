@@ -14,10 +14,13 @@ use serde::Serialize;
 
 /// Runs sesh
 #[derive(Debug, Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+    /// Quit the TUI after switching to a session, for running it in a tmux popup
+    #[arg(long)]
+    popup: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -64,7 +67,7 @@ fn main() -> Result<()> {
     let config = Config::load()?;
     let mut projects = Projects::discover(&config.roots)?;
     match cli.command {
-        None => tui::run(&projects)?,
+        None => tui::run(&projects, cli.popup)?,
         Some(Command::Ls) => print_json(&actions::list(&projects)?)?,
         Some(Command::Create { project, workspace }) => print_json(&actions::create(
             &mut projects,
