@@ -11,7 +11,7 @@ Inspiration: [majjit](https://github.com/anthrofract/majjit) for the TUI feel, [
 - Every action is available from both the CLI and the TUI. Both are thin layers over a shared core.
 - CLI commands print their output as JSON only, so it can be used from scripts, agents, and Nushell (`from json`).
 - sesh shells out to `jj` and `tmux` instead of using libraries.
-- sesh targets tmux only, and runs inside tmux; running it outside tmux is an error, except for `sesh open`, which attaches to the session. A later switch to [rex](https://www.superlogical.com/rex/docs/installation) is possible, but there is no multiplexer abstraction until then.
+- sesh targets tmux only. The TUI runs inside tmux; the CLI commands also work outside it, where `sesh open` attaches to the session. A later switch to [rex](https://www.superlogical.com/rex/docs/installation) is possible, but there is no multiplexer abstraction until then.
 - sesh keeps no state of its own. It derives everything from the directory layout, jj, and tmux.
 - Start simple and add features incrementally.
 

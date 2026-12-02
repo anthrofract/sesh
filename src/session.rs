@@ -54,9 +54,14 @@ pub fn close_all(project: &Project) -> Result<usize> {
     Ok(closed.into_iter().filter(|closed| *closed).count())
 }
 
-/// Ids of the workspaces whose session is running.
+/// Ids of the workspaces whose session is running. Without a tmux server, `list-sessions` fails and
+/// prints nothing, so there are no sessions.
 pub fn running(projects: &Projects) -> Result<HashSet<String>> {
-    let output = tmux(&["list-sessions", "-F", "#{session_name}"])?;
+    let output = Command::new("tmux")
+        .args(["list-sessions", "-F", "#{session_name}"])
+        .output()
+        .context("failed to run tmux")?;
+    let output = String::from_utf8_lossy(&output.stdout);
     let sessions: HashSet<&str> = output.lines().collect();
     Ok(projects
         .list()

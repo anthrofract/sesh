@@ -63,7 +63,7 @@ enum Command {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if !matches!(cli.command, Command::Open { .. }) {
+    if matches!(cli.command, Command::Tui) {
         session::ensure_inside_tmux()?;
     }
     let config = Config::load()?;
