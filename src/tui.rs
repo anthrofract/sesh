@@ -68,34 +68,69 @@ fn load_rows(projects: &Projects) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-pub fn run(projects: &Projects) -> Result<()> {
-    let mut model = Model::new(projects)?;
-    if let Some((project, workspace)) = tui_loop(&mut model)? {
-        actions::open(projects, &project, &workspace)?;
-    }
-    Ok(())
+enum Message {
+    Quit,
+    MoveDown,
+    MoveUp,
+    Open,
 }
 
-/// Returns the project and name of the workspace picked with enter, or `None` on quit.
-fn tui_loop(model: &mut Model) -> Result<Option<(String, String)>> {
+/// Why the UI stopped.
+enum Exit {
+    Quit,
+    Open { project: String, workspace: String },
+}
+
+pub fn run(projects: &Projects) -> Result<()> {
+    let mut model = Model::new(projects)?;
+    match tui_loop(&mut model)? {
+        Exit::Quit => Ok(()),
+        Exit::Open { project, workspace } => actions::open(projects, &project, &workspace),
+    }
+}
+
+fn tui_loop(model: &mut Model) -> Result<Exit> {
     let mut terminal = Terminal::new()?;
     loop {
         terminal.draw(|frame| view(model, frame))?;
-        match read_key()? {
-            Some(KeyCode::Char('q')) => break Ok(None),
-            Some(KeyCode::Char('j') | KeyCode::Down) => model.list.select_next(),
-            Some(KeyCode::Char('k') | KeyCode::Up) => model.list.select_previous(),
-            Some(KeyCode::Enter) => {
-                if let Some(Row::Workspace { project, workspace }) = model
-                    .list
-                    .selected()
-                    .and_then(|index| model.rows.get(index))
-                {
-                    break Ok(Some((project.clone(), workspace.name.clone())));
-                }
-            }
-            _ => {}
+        if let Some(exit) = read_key()?.and_then(message).and_then(|m| update(model, m)) {
+            break Ok(exit);
         }
+    }
+}
+
+fn message(key: KeyCode) -> Option<Message> {
+    match key {
+        KeyCode::Char('q') => Some(Message::Quit),
+        KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
+        KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
+        KeyCode::Enter => Some(Message::Open),
+        _ => None,
+    }
+}
+
+fn update(model: &mut Model, message: Message) -> Option<Exit> {
+    match message {
+        Message::Quit => Some(Exit::Quit),
+        Message::MoveDown => {
+            model.list.select_next();
+            None
+        }
+        Message::MoveUp => {
+            model.list.select_previous();
+            None
+        }
+        Message::Open => match model
+            .list
+            .selected()
+            .and_then(|index| model.rows.get(index))
+        {
+            Some(Row::Workspace { project, workspace }) => Some(Exit::Open {
+                project: project.clone(),
+                workspace: workspace.name.clone(),
+            }),
+            _ => None,
+        },
     }
 }
 
