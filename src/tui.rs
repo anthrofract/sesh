@@ -6,7 +6,7 @@ mod view;
 use crate::{
     actions,
     error::UserError,
-    project::{Project, Projects},
+    project::{Project, Projects, repo_name},
     session,
 };
 use anyhow::{Context, Result};
@@ -20,7 +20,7 @@ use ratatui::{
     style::Style,
     widgets::ListState,
 };
-use ratatui_textarea::TextArea;
+use ratatui_textarea::{CursorMove, TextArea};
 use std::{collections::HashSet, env, iter, path::PathBuf};
 use terminal::Terminal;
 use view::view;
@@ -58,13 +58,15 @@ struct Input {
 
 enum InputAction {
     NewWorkspace { project: String },
-    CloneUrl,
-    CloneRoot { url: String },
+    CloneUrl { named: bool },
+    CloneRoot { url: String, named: bool },
+    CloneName { url: String, root: String },
 }
 
 impl Input {
-    fn new(prompt: String, action: InputAction) -> Self {
-        let mut textarea = TextArea::default();
+    fn new(prompt: String, text: &str, action: InputAction) -> Self {
+        let mut textarea = TextArea::new(vec![text.to_owned()]);
+        textarea.move_cursor(CursorMove::End);
         textarea.set_cursor_line_style(Style::default());
         Self {
             prompt,
@@ -77,7 +79,7 @@ impl Input {
     fn picker(prompt: String, candidates: Vec<Candidate>, action: InputAction) -> Self {
         Self {
             picker: Some(Picker::new(candidates)),
-            ..Self::new(prompt, action)
+            ..Self::new(prompt, "", action)
         }
     }
 
@@ -187,7 +189,7 @@ enum Message {
     Open,
     New,
     NewNamed,
-    Clone,
+    Clone { named: bool },
     SubmitInput,
     Delete,
     Click(Position),
@@ -364,12 +366,12 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 let project = row.project.clone();
                 let prompt = format!("New in '{project}'");
                 let action = InputAction::NewWorkspace { project };
-                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, action))));
+                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
             }
             None
         }
-        Message::Clone => {
-            let input = Input::new("Clone URL".to_owned(), InputAction::CloneUrl);
+        Message::Clone { named } => {
+            let input = Input::new("Clone URL".to_owned(), "", InputAction::CloneUrl { named });
             model.panel = Some(Panel::Input(Box::new(input)));
             None
         }
@@ -379,27 +381,30 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 (Some(value), InputAction::NewWorkspace { project }) => {
                     new_workspace(model, project, Some(&value))?
                 }
-                (Some(url), InputAction::CloneUrl) => {
+                (Some(url), InputAction::CloneUrl { named }) => {
                     let roots = model.projects.roots().iter().filter_map(|root| {
                         Some(Candidate {
                             display: view::tilde(root, &model.home),
                             value: root.file_name()?.to_str()?.to_owned(),
                         })
                     });
-                    let action = InputAction::CloneRoot { url };
+                    let action = InputAction::CloneRoot { url, named };
                     let input = Input::picker("Clone into".to_owned(), roots.collect(), action);
                     model.panel = Some(Panel::Input(Box::new(input)));
                     None
                 }
-                (Some(root), InputAction::CloneRoot { url }) => {
-                    let project = actions::clone(&mut model.projects, &root, &url, None)?;
-                    model.panel =
-                        Some(Panel::Output(format!("Cloned project '{}'.", project.name)));
-                    model.select_after_load = Some(Row {
-                        project: project.name,
-                        workspace: None,
-                    });
-                    Some(Message::Refresh)
+                (Some(root), InputAction::CloneRoot { url, named: false }) => {
+                    clone_project(model, &root, &url, None)?
+                }
+                (Some(root), InputAction::CloneRoot { url, named: true }) => {
+                    let name = repo_name(&url).to_owned();
+                    let action = InputAction::CloneName { url, root };
+                    let input = Input::new("Project name".to_owned(), &name, action);
+                    model.panel = Some(Panel::Input(Box::new(input)));
+                    None
+                }
+                (Some(name), InputAction::CloneName { url, root }) => {
+                    clone_project(model, &root, &url, Some(&name))?
                 }
             },
             _ => None,
@@ -445,4 +450,19 @@ fn new_workspace(
         workspace: Some(workspace.name),
     });
     Ok(Some(model.after_action()))
+}
+
+fn clone_project(
+    model: &mut Model,
+    root: &str,
+    url: &str,
+    name: Option<&str>,
+) -> Result<Option<Message>> {
+    let project = actions::clone(&mut model.projects, root, url, name)?;
+    model.panel = Some(Panel::Output(format!("Cloned project '{}'.", project.name)));
+    model.select_after_load = Some(Row {
+        project: project.name,
+        workspace: None,
+    });
+    Ok(Some(Message::Refresh))
 }

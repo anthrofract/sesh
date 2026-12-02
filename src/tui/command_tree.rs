@@ -56,9 +56,15 @@ impl CommandTree {
         tree.bind("Commands", "Clone", &[c], None);
         tree.bind(
             "Clone",
-            "Repo with its default name",
+            "Repo with default name",
             &[c, c],
-            Some(Message::Clone),
+            Some(Message::Clone { named: false }),
+        );
+        tree.bind(
+            "Clone",
+            "Repo with custom name",
+            &[c, KeyCode::Char('C')],
+            Some(Message::Clone { named: true }),
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind(

@@ -224,7 +224,7 @@ fn sort_workspaces(workspaces: &mut [String]) {
 }
 
 /// `hashi` for `git@github.com:org/hashi.git`.
-fn repo_name(url: &str) -> &str {
+pub fn repo_name(url: &str) -> &str {
     let name = Path::new(url)
         .file_name()
         .and_then(|name| name.to_str())
