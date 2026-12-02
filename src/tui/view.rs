@@ -213,7 +213,7 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
         .collect()
 }
 
-fn tilde(path: &Path, home: &Path) -> String {
+pub(super) fn tilde(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),

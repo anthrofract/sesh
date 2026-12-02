@@ -32,6 +32,7 @@ impl CommandTree {
         };
         let c = KeyCode::Char('c');
         let d = KeyCode::Char('d');
+        let n = KeyCode::Char('n');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
         tree.bind(
             "Commands",
@@ -39,18 +40,25 @@ impl CommandTree {
             &[KeyCode::Backspace],
             Some(Message::Refresh),
         );
-        tree.bind("Commands", "Create", &[c], None);
+        tree.bind("Commands", "New", &[n], None);
         tree.bind(
-            "Create",
+            "New",
             "Random workspace and session",
-            &[c, c],
-            Some(Message::Create),
+            &[n, n],
+            Some(Message::New),
         );
         tree.bind(
-            "Create",
+            "New",
             "Named workspace and session",
-            &[c, KeyCode::Char('C')],
-            Some(Message::CreateNamed),
+            &[n, KeyCode::Char('N')],
+            Some(Message::NewNamed),
+        );
+        tree.bind("Commands", "Clone", &[c], None);
+        tree.bind(
+            "Clone",
+            "Repo with its default name",
+            &[c, c],
+            Some(Message::Clone),
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind(
@@ -67,7 +75,11 @@ impl CommandTree {
         let parent = prefix.iter().fold(&mut self.root, |node, key| {
             node.children.entry(*key).or_default()
         });
-        let entry = (last.to_string(), description.to_owned());
+        let label = match last {
+            KeyCode::Backspace => "Bksp".to_owned(),
+            key => key.to_string(),
+        };
+        let entry = (label, description.to_owned());
         match parent.help.iter_mut().find(|help| help.title == group) {
             Some(help) => help.entries.push(entry),
             None => parent.help.push(HelpGroup {

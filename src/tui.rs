@@ -57,7 +57,9 @@ struct Input {
 }
 
 enum InputAction {
-    CreateWorkspace { project: String },
+    NewWorkspace { project: String },
+    CloneUrl,
+    CloneRoot { url: String },
 }
 
 impl Input {
@@ -72,7 +74,6 @@ impl Input {
         }
     }
 
-    #[expect(dead_code, reason = "the TUI's clone command will use it")]
     fn picker(prompt: String, candidates: Vec<Candidate>, action: InputAction) -> Self {
         Self {
             picker: Some(Picker::new(candidates)),
@@ -184,8 +185,9 @@ enum Message {
     ClosePanel,
     Refresh,
     Open,
-    Create,
-    CreateNamed,
+    New,
+    NewNamed,
+    Clone,
     SubmitInput,
     Delete,
     Click(Position),
@@ -223,7 +225,7 @@ const NAVIGATION_HELP: [(&str, &str); 5] = [
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
     ("?", "Show help"),
-    ("Esc", "Cancel or close panel"),
+    ("Esc", "Cancel"),
     ("q", "Quit"),
 ];
 
@@ -353,24 +355,51 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             }
             _ => None,
         },
-        Message::Create => match model.selected().cloned() {
-            Some(row) => create_workspace(model, row.project, None)?,
+        Message::New => match model.selected().cloned() {
+            Some(row) => new_workspace(model, row.project, None)?,
             None => None,
         },
-        Message::CreateNamed => {
+        Message::NewNamed => {
             if let Some(row) = model.selected() {
                 let project = row.project.clone();
-                let prompt = format!("Create in '{project}'");
-                let action = InputAction::CreateWorkspace { project };
+                let prompt = format!("New in '{project}'");
+                let action = InputAction::NewWorkspace { project };
                 model.panel = Some(Panel::Input(Box::new(Input::new(prompt, action))));
             }
+            None
+        }
+        Message::Clone => {
+            let input = Input::new("Clone URL".to_owned(), InputAction::CloneUrl);
+            model.panel = Some(Panel::Input(Box::new(input)));
             None
         }
         Message::SubmitInput => match model.panel.take() {
             Some(Panel::Input(input)) => match (input.value(), input.action) {
                 (None, _) => None,
-                (Some(value), InputAction::CreateWorkspace { project }) => {
-                    create_workspace(model, project, Some(&value))?
+                (Some(value), InputAction::NewWorkspace { project }) => {
+                    new_workspace(model, project, Some(&value))?
+                }
+                (Some(url), InputAction::CloneUrl) => {
+                    let roots = model.projects.roots().iter().filter_map(|root| {
+                        Some(Candidate {
+                            display: view::tilde(root, &model.home),
+                            value: root.file_name()?.to_str()?.to_owned(),
+                        })
+                    });
+                    let action = InputAction::CloneRoot { url };
+                    let input = Input::picker("Clone into".to_owned(), roots.collect(), action);
+                    model.panel = Some(Panel::Input(Box::new(input)));
+                    None
+                }
+                (Some(root), InputAction::CloneRoot { url }) => {
+                    let project = actions::clone(&mut model.projects, &root, &url, None)?;
+                    model.panel =
+                        Some(Panel::Output(format!("Cloned project '{}'.", project.name)));
+                    model.select_after_load = Some(Row {
+                        project: project.name,
+                        workspace: None,
+                    });
+                    Some(Message::Refresh)
                 }
             },
             _ => None,
@@ -381,7 +410,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 workspace: Some(workspace),
             }) => {
                 let p = model.projects.get_mut(&project)?;
-                let killed = actions::delete(p, &workspace)?;
+                let killed = actions::delete_workspace(p, &workspace)?;
                 let id = p.workspace_id(&workspace);
                 let message = if killed {
                     format!("Deleted workspace and session '{id}'.")
@@ -401,12 +430,12 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
     Ok(next)
 }
 
-fn create_workspace(
+fn new_workspace(
     model: &mut Model,
     project: String,
     name: Option<&str>,
 ) -> Result<Option<Message>> {
-    let workspace = actions::create(model.projects.get_mut(&project)?, name)?;
+    let workspace = actions::new_workspace(model.projects.get_mut(&project)?, name)?;
     model.panel = Some(Panel::Output(format!(
         "Created workspace and session '{}'.",
         workspace.id

@@ -40,7 +40,7 @@ The `default` workspace holds the repo itself, so it cannot be deleted.
 
 ## Operations
 
-- **Create**: create a workspace at `trunk()`, or at a chosen revision, then open its session. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
+- **New**: create a workspace at `trunk()`, or at a chosen revision, then open its session. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
 - **Open**: create the workspace's session from the layout if it is not running, then switch to it.
 - **Delete**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that deleting the workspace you are in still completes. There are no safety checks for now.
 - **Clone**: clone a git repo as a colocated jj repo into `<root>/<project>/default`, without starting its session. The root must be one of the configured roots, named by its directory name. The project name defaults to the repo name in the URL.
@@ -70,7 +70,7 @@ sesh tracks agent status (idle, working, blocked, done, error) through OSC 7501,
 
 ## Plan
 
-1. Config, project and workspace discovery, and the core CLI operations: list, create, open, delete, with session layouts.
+1. Config, project and workspace discovery, and the core CLI operations: list, new, open, delete, with session layouts.
 2. The TUI.
 3. Agent status tracking and initial prompts.
 4. Clone.

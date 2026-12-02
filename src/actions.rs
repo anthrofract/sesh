@@ -62,9 +62,9 @@ pub fn list(projects: &Projects) -> Result<Vec<ProjectInfo>> {
         .collect()
 }
 
-pub fn create(project: &mut Project, workspace: Option<&str>) -> Result<WorkspaceInfo> {
+pub fn new_workspace(project: &mut Project, workspace: Option<&str>) -> Result<WorkspaceInfo> {
     let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
-    project.create_workspace(&workspace)?;
+    project.new_workspace(&workspace)?;
     session::open(project, &workspace)?;
     WorkspaceInfo::new(project, &workspace, true)
 }
@@ -74,7 +74,7 @@ pub fn open(project: &Project, workspace: &str) -> Result<bool> {
 }
 
 /// Kills the session last, so deleting the workspace sesh runs in still completes.
-pub fn delete(project: &mut Project, workspace: &str) -> Result<bool> {
+pub fn delete_workspace(project: &mut Project, workspace: &str) -> Result<bool> {
     project.delete_workspace(workspace)?;
     session::close(project, workspace)
 }

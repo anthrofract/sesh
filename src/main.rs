@@ -29,9 +29,9 @@ struct Cli {
 enum Command {
     /// List workspaces
     Ls,
-    /// Create a workspace, print it, and open its session
-    Create {
-        /// Project to create the workspace in
+    /// Make a new workspace, print it, and open its session
+    New {
+        /// Project for the new workspace
         project: String,
         /// Name of the new workspace; randomly generated when omitted
         workspace: Option<String>,
@@ -77,7 +77,7 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
     let mut projects = Projects::discover(roots)?;
     match command {
         Command::Ls => print_json(&actions::list(&projects)?)?,
-        Command::Create { project, workspace } => print_json(&actions::create(
+        Command::New { project, workspace } => print_json(&actions::new_workspace(
             projects.get_mut(&project)?,
             workspace.as_deref(),
         )?)?,
@@ -85,7 +85,7 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
             actions::open(projects.get(&project)?, &workspace)?;
         }
         Command::Delete { project, workspace } => {
-            actions::delete(projects.get_mut(&project)?, &workspace)?;
+            actions::delete_workspace(projects.get_mut(&project)?, &workspace)?;
         }
         Command::Clone { url, root, name } => print_json(&actions::clone(
             &mut projects,

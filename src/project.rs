@@ -83,7 +83,8 @@ impl Projects {
                 other.path().display()
             )));
         }
-        jj::clone(url, &root.join(&name).join(DEFAULT_WORKSPACE))?;
+        jj::clone(url, &root.join(&name).join(DEFAULT_WORKSPACE))
+            .map_err(|err| UserError(format!("Failed to clone '{url}'.\n{err}")))?;
         self.projects.push(Project {
             root,
             name: name.clone(),
@@ -109,6 +110,10 @@ impl Projects {
 
     pub fn list(&self) -> &[Project] {
         &self.projects
+    }
+
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
     }
 }
 
@@ -154,7 +159,7 @@ impl Project {
         }
     }
 
-    pub fn create_workspace(&mut self, name: &str) -> Result<()> {
+    pub fn new_workspace(&mut self, name: &str) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
             bail!(UserError(format!(
                 "Invalid workspace name '{name}': it must be a single directory name."
@@ -326,7 +331,7 @@ mod tests {
         let project = projects.get_mut("demo").unwrap();
         let dir = project.path().join("brave-otter");
 
-        project.create_workspace("brave-otter").unwrap();
+        project.new_workspace("brave-otter").unwrap();
 
         assert_eq!(project.workspaces(), ["default", "brave-otter"]);
         assert!(jj::is_workspace(&dir));
