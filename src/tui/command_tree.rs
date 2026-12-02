@@ -63,6 +63,12 @@ impl CommandTree {
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind("Delete", "Selected", &[d, d], Some(Message::Delete));
+        tree.bind(
+            "Delete",
+            "Session",
+            &[d, KeyCode::Char('s')],
+            Some(Message::DeleteSession),
+        );
         tree
     }
 

@@ -9,7 +9,7 @@ use crate::{
     project::{Project, Projects, repo_name},
     session,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use command_tree::{CommandTree, HelpGroup, Lookup};
 use picker::{Candidate, Picker};
 use ratatui::{
@@ -63,6 +63,7 @@ enum InputAction {
     CloneRoot { url: String, named: bool },
     CloneName { url: String, root: String },
     DeleteProject { project: String },
+    DeleteSessions { project: String },
 }
 
 impl Input {
@@ -216,6 +217,7 @@ enum Message {
     Clone { named: bool },
     SubmitInput,
     Delete,
+    DeleteSession,
     Click(Position),
     RightClick(Position),
     ToggleFold,
@@ -459,7 +461,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                     clone_project(model, &root, &url, Some(&name))?
                 }
                 (Some(answer), InputAction::DeleteProject { project }) => {
-                    if matches!(answer.to_lowercase().as_str(), "y" | "yes") {
+                    if confirmed(&answer) {
                         actions::delete_project(&mut model.projects, &project)?;
                         model.panel = Some(Panel::Output(format!("Deleted project '{project}'.")));
                         model.select_after_load = model
@@ -468,6 +470,18 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                             .find(|row| row.project != project)
                             .cloned();
                         Some(model.after_action())
+                    } else {
+                        None
+                    }
+                }
+                (Some(answer), InputAction::DeleteSessions { project }) => {
+                    if confirmed(&answer) {
+                        let count = actions::delete_sessions(model.projects.get(&project)?)?;
+                        let sessions = if count == 1 { "session" } else { "sessions" };
+                        model.panel = Some(Panel::Output(format!(
+                            "Deleted {count} {sessions} in '{project}'."
+                        )));
+                        Some(Message::Refresh)
                     } else {
                         None
                     }
@@ -506,8 +520,46 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             }
             None => None,
         },
+        Message::DeleteSession => match model.selected().cloned() {
+            Some(Row {
+                project,
+                workspace: Some(workspace),
+            }) => {
+                let project = model.projects.get(&project)?;
+                let id = project.workspace_id(&workspace);
+                if !actions::delete_session(project, &workspace)? {
+                    bail!(UserError(format!("No session for '{id}'.")));
+                }
+                model.panel = Some(Panel::Output(format!("Deleted session '{id}'.")));
+                Some(Message::Refresh)
+            }
+            Some(Row {
+                project,
+                workspace: None,
+            }) => {
+                let p = model.projects.get(&project)?;
+                let count = p
+                    .workspaces()
+                    .iter()
+                    .filter(|workspace| model.running.contains(&p.workspace_id(workspace)))
+                    .count();
+                if count == 0 {
+                    bail!(UserError(format!("No sessions in '{project}'.")));
+                }
+                let sessions = if count == 1 { "session" } else { "sessions" };
+                let prompt = format!("Delete {count} {sessions} in '{project}' (y/yes)");
+                let action = InputAction::DeleteSessions { project };
+                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
+                None
+            }
+            None => None,
+        },
     };
     Ok(next)
+}
+
+fn confirmed(answer: &str) -> bool {
+    matches!(answer.to_lowercase().as_str(), "y" | "yes")
 }
 
 fn new_workspace(

@@ -26,6 +26,21 @@ pub fn close(project: &Project, workspace: &str) -> Result<bool> {
     Ok(running)
 }
 
+/// Closes the session sesh runs in last, so the others still close. Returns how many were running.
+pub fn close_all(project: &Project) -> Result<usize> {
+    let output = run_captured(Command::new("tmux").args(["display-message", "-p", "#S"]))?;
+    let (current, others): (Vec<_>, Vec<_>) = project
+        .workspaces()
+        .iter()
+        .partition(|workspace| name(project, workspace) == output.trim());
+    let closed = others
+        .into_iter()
+        .chain(current)
+        .map(|workspace| close(project, workspace))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(closed.into_iter().filter(|closed| *closed).count())
+}
+
 /// Ids of the workspaces whose session is running.
 pub fn running(projects: &Projects) -> Result<HashSet<String>> {
     let output =
