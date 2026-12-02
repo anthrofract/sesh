@@ -69,12 +69,12 @@ pub fn create(project: &mut Project, workspace: Option<&str>) -> Result<Workspac
     WorkspaceInfo::new(project, &workspace, true)
 }
 
-pub fn open(project: &Project, workspace: &str) -> Result<()> {
+pub fn open(project: &Project, workspace: &str) -> Result<bool> {
     session::open(project, workspace)
 }
 
 /// Kills the session last, so deleting the workspace sesh runs in still completes.
-pub fn delete(project: &mut Project, workspace: &str) -> Result<()> {
+pub fn delete(project: &mut Project, workspace: &str) -> Result<bool> {
     project.delete_workspace(workspace)?;
     session::close(project, workspace)
 }

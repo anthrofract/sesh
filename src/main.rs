@@ -81,9 +81,11 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
             projects.get_mut(&project)?,
             workspace.as_deref(),
         )?)?,
-        Command::Open { project, workspace } => actions::open(projects.get(&project)?, &workspace)?,
+        Command::Open { project, workspace } => {
+            actions::open(projects.get(&project)?, &workspace)?;
+        }
         Command::Delete { project, workspace } => {
-            actions::delete(projects.get_mut(&project)?, &workspace)?
+            actions::delete(projects.get_mut(&project)?, &workspace)?;
         }
         Command::Clone { url, root, name } => print_json(&actions::clone(
             &mut projects,

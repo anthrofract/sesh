@@ -7,21 +7,23 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::{collections::HashSet, env, path::Path, process::Command};
 
-pub fn open(project: &Project, workspace: &str) -> Result<()> {
+pub fn open(project: &Project, workspace: &str) -> Result<bool> {
     let name = name(project, workspace);
-    if !exists(&name)? {
+    let started = !exists(&name)?;
+    if started {
         create(&name, &project.workspace_path(workspace)?)?;
     }
     run_captured(Command::new("tmux").args(["switch-client", "-t", &target(&name)]))?;
-    Ok(())
+    Ok(started)
 }
 
-pub fn close(project: &Project, workspace: &str) -> Result<()> {
+pub fn close(project: &Project, workspace: &str) -> Result<bool> {
     let name = name(project, workspace);
-    if exists(&name)? {
+    let running = exists(&name)?;
+    if running {
         run_captured(Command::new("tmux").args(["kill-session", "-t", &target(&name)]))?;
     }
-    Ok(())
+    Ok(running)
 }
 
 /// Ids of the workspaces whose session is running.

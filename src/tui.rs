@@ -244,9 +244,14 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 workspace: Some(workspace),
             }) => {
                 let project = model.projects.get(&project)?;
-                actions::open(project, &workspace)?;
+                let started = actions::open(project, &workspace)?;
                 let id = project.workspace_id(&workspace);
-                model.panel = Some(Panel::Output(format!("Switched to session '{id}'.")));
+                let message = if started {
+                    format!("Started and switched to session '{id}'.")
+                } else {
+                    format!("Switched to session '{id}'.")
+                };
+                model.panel = Some(Panel::Output(message));
                 Some(model.after_action())
             }
             _ => None,
@@ -272,9 +277,14 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 workspace: Some(workspace),
             }) => {
                 let p = model.projects.get_mut(&project)?;
-                actions::delete(p, &workspace)?;
+                let killed = actions::delete(p, &workspace)?;
                 let id = p.workspace_id(&workspace);
-                model.panel = Some(Panel::Output(format!("Deleted workspace '{id}'.")));
+                let message = if killed {
+                    format!("Deleted workspace and session '{id}'.")
+                } else {
+                    format!("Deleted workspace '{id}'.")
+                };
+                model.panel = Some(Panel::Output(message));
                 model.select_after_load = Some(Row {
                     project,
                     workspace: None,
