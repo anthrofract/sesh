@@ -64,6 +64,7 @@ enum InputAction {
     CloneName { url: String, root: String },
     DeleteProject { project: String },
     DeleteSessions { project: String },
+    Find,
 }
 
 impl Input {
@@ -137,8 +138,8 @@ impl Model {
         Ok(())
     }
 
-    /// Lists projects with a running session first. Selects `selected`, unfolding its project if
-    /// it's a workspace, or else the current session's row, or else the first.
+    /// Selects `selected`, unfolding its project if it's a workspace, or else the current session's
+    /// row, or else the first.
     fn build_rows(&mut self, selected: Option<Row>) {
         if let Some(Row {
             project,
@@ -147,16 +148,9 @@ impl Model {
         {
             self.folded.remove(project);
         }
-        let (active, inactive): (Vec<_>, Vec<_>) =
-            self.projects.list().iter().partition(|project| {
-                project
-                    .workspaces()
-                    .iter()
-                    .any(|workspace| self.running.contains(&project.workspace_id(workspace)))
-            });
-        self.rows = active
+        self.rows = self
+            .sorted_projects()
             .into_iter()
-            .chain(inactive)
             .flat_map(|project| {
                 let workspaces = if self.folded.contains(project.name()) {
                     &[]
@@ -182,6 +176,18 @@ impl Model {
             })
             .unwrap_or(0);
         self.cursor.select(Some(index));
+    }
+
+    /// Projects with a running session first, each group keeping discovery order.
+    fn sorted_projects(&self) -> Vec<&Project> {
+        let (active, inactive): (Vec<_>, Vec<_>) =
+            self.projects.list().iter().partition(|project| {
+                project
+                    .workspaces()
+                    .iter()
+                    .any(|workspace| self.running.contains(&project.workspace_id(workspace)))
+            });
+        active.into_iter().chain(inactive).collect()
     }
 
     fn project(&self, row: &Row) -> &Project {
@@ -221,6 +227,7 @@ enum Message {
     Click(Position),
     RightClick(Position),
     ToggleFold,
+    Find,
 }
 
 pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
@@ -255,10 +262,11 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
     Ok(())
 }
 
-const NAVIGATION_HELP: [(&str, &str); 6] = [
+const NAVIGATION_HELP: [(&str, &str); 7] = [
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
     ("Tab", "Toggle fold"),
+    ("/", "Find workspace"),
     ("?", "Show help"),
     ("Esc", "Cancel"),
     ("q", "Quit"),
@@ -298,6 +306,7 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
         KeyCode::Tab => Some(Message::ToggleFold),
+        KeyCode::Char('/') => Some(Message::Find),
         KeyCode::Char('?') => Some(Message::ShowHelp),
         KeyCode::Esc => Some(Message::ClosePanel),
         _ => {
@@ -389,6 +398,25 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.panel = None;
             None
         }
+        Message::Find => {
+            model.pending_keys.clear();
+            let candidates = model
+                .sorted_projects()
+                .into_iter()
+                .flat_map(|project| {
+                    project.workspaces().iter().map(|workspace| {
+                        let id = project.workspace_id(workspace);
+                        Candidate {
+                            display: id.clone(),
+                            value: id,
+                        }
+                    })
+                })
+                .collect();
+            let input = Input::picker("Find workspace".to_owned(), candidates, InputAction::Find);
+            model.panel = Some(Panel::Input(Box::new(input)));
+            None
+        }
         Message::Refresh => {
             model.load()?;
             None
@@ -459,6 +487,20 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 }
                 (Some(name), InputAction::CloneName { url, root }) => {
                     clone_project(model, &root, &url, Some(&name))?
+                }
+                (Some(id), InputAction::Find) => {
+                    let row = model.projects.list().iter().find_map(|project| {
+                        project
+                            .workspaces()
+                            .iter()
+                            .find(|workspace| project.workspace_id(workspace) == id)
+                            .map(|workspace| Row {
+                                project: project.name().to_owned(),
+                                workspace: Some(workspace.clone()),
+                            })
+                    });
+                    model.build_rows(row);
+                    None
                 }
                 (Some(answer), InputAction::DeleteProject { project }) => {
                     if confirmed(&answer) {
