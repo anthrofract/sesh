@@ -79,6 +79,15 @@ pub fn delete_workspace(project: &mut Project, workspace: &str) -> Result<bool> 
     session::close(project, workspace)
 }
 
+/// Kills the sessions last, so deleting the project sesh runs in still completes.
+pub fn delete_project(projects: &mut Projects, project: &str) -> Result<()> {
+    let project = projects.delete_project(project)?;
+    for workspace in project.workspaces() {
+        session::close(&project, workspace)?;
+    }
+    Ok(())
+}
+
 pub fn clone(
     projects: &mut Projects,
     root: &str,

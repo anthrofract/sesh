@@ -108,6 +108,19 @@ impl Projects {
             .with_context(|| format!("no project named {name}"))
     }
 
+    /// Deletes the project's whole directory, including every workspace, and returns the project.
+    pub fn delete_project(&mut self, name: &str) -> Result<Project> {
+        let index = self
+            .projects
+            .iter()
+            .position(|project| project.name == name)
+            .with_context(|| format!("no project named {name}"))?;
+        let path = self.projects[index].path();
+        fs::remove_dir_all(&path)
+            .with_context(|| format!("failed to delete {}", path.display()))?;
+        Ok(self.projects.remove(index))
+    }
+
     pub fn list(&self) -> &[Project] {
         &self.projects
     }
