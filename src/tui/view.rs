@@ -211,13 +211,18 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                 let current = id == model.session;
                 let dot = if current {
                     "●".blue()
-                } else if model.running.contains(&id) {
+                } else if model.running.contains_key(&id) {
                     "●".light_green()
                 } else {
                     "○".into()
                 };
+                let title = model.running.get(&id).cloned().flatten();
                 let label = if current { id.bold() } else { id.into() };
-                Line::from(vec!["      ".into(), dot, " ".into(), label])
+                let mut spans = vec!["      ".into(), dot, " ".into(), label];
+                if let Some(title) = title {
+                    spans.extend([" ".into(), title.magenta()]);
+                }
+                Line::from(spans)
             }
         })
         .collect()

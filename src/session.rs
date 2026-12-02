@@ -7,7 +7,7 @@ use crate::{
     project::{Project, Projects},
 };
 use anyhow::{Context, Result, bail};
-use std::{collections::HashSet, env, os::unix::process::CommandExt, path::Path, process::Command};
+use std::{collections::HashMap, env, os::unix::process::CommandExt, path::Path, process::Command};
 
 const PROMPT_VARIABLE: &str = "SESH_PROMPT";
 const AGENT_OPTION: &str = "@sesh-agent";
@@ -65,32 +65,66 @@ pub fn close_all(project: &Project) -> Result<usize> {
     Ok(closed.into_iter().filter(|closed| *closed).count())
 }
 
-/// Ids of the workspaces whose session is running. Without a tmux server, `list-sessions` fails and
-/// prints nothing, so there are no sessions.
-pub fn running(projects: &Projects) -> Result<HashSet<String>> {
+pub struct Sessions {
+    /// Workspace ids of the running sessions, with the title of each one's agent pane.
+    pub running: HashMap<String, Option<String>>,
+    /// The workspace id of the session sesh runs in, or tmux's name for it if it belongs to no
+    /// workspace. Empty outside tmux.
+    pub current: String,
+}
+
+/// Asks tmux once, since the TUI does this on every refresh. Without a tmux server, `list-panes`
+/// fails and prints nothing, so there are no sessions.
+pub fn sessions(projects: &Projects) -> Result<Sessions> {
+    let format = "#{session_id}\t#{session_name}\t#{@sesh-agent}\t#{pane_title}";
     let output = Command::new("tmux")
-        .args(["list-sessions", "-F", "#{session_name}"])
+        .args(["list-panes", "-a", "-F", format])
         .output()
         .context("failed to run tmux")?;
     let output = String::from_utf8_lossy(&output.stdout);
-    let sessions: HashSet<&str> = output.lines().collect();
-    Ok(projects
+    let panes: Vec<_> = output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(4, '\t');
+            Some((
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+                fields.next()?,
+            ))
+        })
+        .collect();
+    let titles = panes.iter().fold(
+        HashMap::<&str, Option<&str>>::new(),
+        |mut titles, (_, session, agent, title)| {
+            let entry = titles.entry(session).or_default();
+            if *agent == "1" {
+                *entry = Some(title);
+            }
+            titles
+        },
+    );
+    let current_id = current_id();
+    let current = panes
+        .iter()
+        .find(|(id, ..)| Some(*id) == current_id.as_deref())
+        .map(|(_, session, ..)| workspace_id(projects, session))
+        .unwrap_or_default();
+    let running = projects
         .list()
         .iter()
         .flat_map(|project| {
-            project
-                .workspaces()
-                .iter()
-                .filter(|workspace| sessions.contains(name(project, workspace).as_str()))
-                .map(|workspace| project.workspace_id(workspace))
+            project.workspaces().iter().filter_map(|workspace| {
+                let title = titles.get(name(project, workspace).as_str())?;
+                Some((project.workspace_id(workspace), title.map(str::to_owned)))
+            })
         })
-        .collect())
+        .collect();
+    Ok(Sessions { running, current })
 }
 
-/// The id of the workspace whose session sesh runs in, or tmux's name for the session if it
-/// belongs to no workspace.
-pub fn current(projects: &Projects) -> Result<String> {
-    let session = current_name()?;
+/// The id of the workspace whose session is named `session`, or else `session`.
+fn workspace_id(projects: &Projects, session: &str) -> String {
     let workspace = projects.list().iter().find_map(|project| {
         project
             .workspaces()
@@ -98,7 +132,7 @@ pub fn current(projects: &Projects) -> Result<String> {
             .find(|workspace| name(project, workspace) == session)
             .map(|workspace| project.workspace_id(workspace))
     });
-    Ok(workspace.unwrap_or(session))
+    workspace.unwrap_or_else(|| session.to_owned())
 }
 
 pub fn ensure_inside_tmux() -> Result<()> {
@@ -110,12 +144,15 @@ pub fn ensure_inside_tmux() -> Result<()> {
 
 /// `$TMUX` ends with the id of the session sesh runs in. Without a target, tmux would use
 /// `$TMUX_PANE`, which popups don't set, and fall back to the most recently active session.
+fn current_id() -> Option<String> {
+    let variable = env::var("TMUX").ok()?;
+    let (_, id) = variable.rsplit_once(',')?;
+    Some(format!("${id}"))
+}
+
 fn current_name() -> Result<String> {
-    let variable = env::var("TMUX").context("sesh must be run inside tmux")?;
-    let (_, id) = variable
-        .rsplit_once(',')
-        .context("$TMUX has no session id")?;
-    let output = tmux(&["display-message", "-p", "-t", &format!("${id}"), "#S"])?;
+    let id = current_id().context("sesh must be run inside tmux")?;
+    let output = tmux(&["display-message", "-p", "-t", &id, "#S"])?;
     Ok(output.trim().to_owned())
 }
 

@@ -22,14 +22,18 @@ use ratatui::{
     widgets::ListState,
 };
 use ratatui_textarea::{CursorMove, TextArea};
-use std::{collections::HashSet, env, iter, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    env, iter,
+    path::PathBuf,
+};
 use terminal::Terminal;
 use view::view;
 
 struct Model {
     config: Config,
     projects: Projects,
-    running: HashSet<String>,
+    running: HashMap<String, Option<String>>,
     rows: Vec<Row>,
     folded: HashSet<String>,
     folded_groups: HashSet<Group>,
@@ -116,7 +120,7 @@ impl Model {
         let mut model = Self {
             config,
             projects: Projects::default(),
-            running: HashSet::new(),
+            running: HashMap::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
             folded_groups: HashSet::from([Group::Inactive]),
@@ -140,8 +144,9 @@ impl Model {
             .take()
             .or_else(|| self.selected().cloned());
         self.projects = Projects::discover(&self.config.roots)?;
-        self.running = session::running(&self.projects)?;
-        self.session = session::current(&self.projects)?;
+        let sessions = session::sessions(&self.projects)?;
+        self.running = sessions.running;
+        self.session = sessions.current;
         self.build_rows(selected);
         Ok(())
     }
@@ -218,7 +223,7 @@ impl Model {
         let running = project
             .workspaces()
             .iter()
-            .any(|workspace| self.running.contains(&project.workspace_id(workspace)));
+            .any(|workspace| self.running.contains_key(&project.workspace_id(workspace)));
         if running {
             Group::Active
         } else {
@@ -638,7 +643,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 let count = p
                     .workspaces()
                     .iter()
-                    .filter(|workspace| model.running.contains(&p.workspace_id(workspace)))
+                    .filter(|workspace| model.running.contains_key(&p.workspace_id(workspace)))
                     .count();
                 if count == 0 {
                     bail!(UserError(format!("No sessions in '{project}'.")));

@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::{Result, bail};
 use serde::Serialize;
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Debug, Serialize)]
 pub struct ProjectInfo {
@@ -19,7 +19,7 @@ pub struct ProjectInfo {
 }
 
 impl ProjectInfo {
-    fn new(project: &Project, running: &HashSet<String>) -> Result<Self> {
+    fn new(project: &Project, running: &HashMap<String, Option<String>>) -> Result<Self> {
         Ok(Self {
             name: project.name().to_owned(),
             root: project.root().to_owned(),
@@ -29,7 +29,7 @@ impl ProjectInfo {
                 .iter()
                 .map(|workspace| {
                     let id = project.workspace_id(workspace);
-                    WorkspaceInfo::new(project, workspace, running.contains(&id))
+                    WorkspaceInfo::new(project, workspace, running.contains_key(&id))
                 })
                 .collect::<Result<_>>()?,
         })
@@ -56,7 +56,7 @@ impl WorkspaceInfo {
 }
 
 pub fn list(projects: &Projects) -> Result<Vec<ProjectInfo>> {
-    let running = session::running(projects)?;
+    let running = session::sessions(projects)?.running;
     projects
         .list()
         .iter()
@@ -115,5 +115,5 @@ pub fn clone(
     name: Option<&str>,
 ) -> Result<ProjectInfo> {
     // A freshly cloned project has no sessions yet.
-    ProjectInfo::new(projects.clone_project(root, url, name)?, &HashSet::new())
+    ProjectInfo::new(projects.clone_project(root, url, name)?, &HashMap::new())
 }
