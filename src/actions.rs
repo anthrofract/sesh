@@ -65,8 +65,7 @@ pub fn list(projects: &Projects) -> Result<Vec<ProjectInfo>> {
 pub fn new_workspace(project: &mut Project, workspace: Option<&str>) -> Result<WorkspaceInfo> {
     let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
     project.new_workspace(&workspace)?;
-    session::open(project, &workspace)?;
-    WorkspaceInfo::new(project, &workspace, true)
+    WorkspaceInfo::new(project, &workspace, false)
 }
 
 pub fn open(project: &Project, workspace: &str) -> Result<bool> {

@@ -41,15 +41,10 @@ impl CommandTree {
             Some(Message::Refresh),
         );
         tree.bind("Commands", "New", &[n], None);
+        tree.bind("New", "Random workspace", &[n, n], Some(Message::New));
         tree.bind(
             "New",
-            "Random workspace and session",
-            &[n, n],
-            Some(Message::New),
-        );
-        tree.bind(
-            "New",
-            "Named workspace and session",
+            "Named workspace",
             &[n, KeyCode::Char('N')],
             Some(Message::NewNamed),
         );

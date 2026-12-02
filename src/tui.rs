@@ -465,14 +465,14 @@ fn new_workspace(
 ) -> Result<Option<Message>> {
     let workspace = actions::new_workspace(model.projects.get_mut(&project)?, name)?;
     model.panel = Some(Panel::Output(format!(
-        "Created workspace and session '{}'.",
+        "Created workspace '{}'.",
         workspace.id
     )));
     model.select_after_load = Some(Row {
         project,
         workspace: Some(workspace.name),
     });
-    Ok(Some(model.after_action()))
+    Ok(Some(Message::Refresh))
 }
 
 fn clone_project(

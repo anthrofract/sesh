@@ -29,7 +29,7 @@ struct Cli {
 enum Command {
     /// List workspaces
     Ls,
-    /// Make a new workspace, print it, and open its session
+    /// Make a new workspace and print it
     New {
         /// Project for the new workspace
         project: String,
