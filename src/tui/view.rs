@@ -51,18 +51,18 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
         .rows
         .iter()
         .map(|row| match row {
-            Row::Project { path, .. } => Line::from(tilde(path, &model.home).blue()),
+            Row::Project { path, .. } => Line::from(tilde(path, &model.home).dark_gray()),
             Row::Workspace { workspace, .. } => {
                 let running = if workspace.running {
-                    "✓".green()
+                    "●".green()
                 } else {
-                    "✗".red()
+                    "●".red()
                 };
                 Line::from(vec![
                     "  ".into(),
                     running,
                     " ".into(),
-                    workspace.name.clone().yellow(),
+                    workspace.id.clone().into(),
                 ])
             }
         })
