@@ -5,7 +5,7 @@ use crate::{
     project::{Project, Projects},
 };
 use anyhow::{Context, Result, bail};
-use std::{env, path::Path, process::Command};
+use std::{collections::HashSet, env, path::Path, process::Command};
 
 pub fn open(project: &Project, workspace: &str) -> Result<()> {
     let name = name(project, workspace);
@@ -24,8 +24,22 @@ pub fn close(project: &Project, workspace: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn is_running(project: &Project, workspace: &str) -> Result<bool> {
-    exists(&name(project, workspace))
+/// Ids of the workspaces whose session is running.
+pub fn running(projects: &Projects) -> Result<HashSet<String>> {
+    let output =
+        run_captured(Command::new("tmux").args(["list-sessions", "-F", "#{session_name}"]))?;
+    let sessions: HashSet<&str> = output.lines().collect();
+    Ok(projects
+        .list()
+        .iter()
+        .flat_map(|project| {
+            project
+                .workspaces()
+                .iter()
+                .filter(|workspace| sessions.contains(name(project, workspace).as_str()))
+                .map(|workspace| project.workspace_id(workspace))
+        })
+        .collect())
 }
 
 /// The id of the workspace whose session sesh runs in, or tmux's name for the session if it
@@ -33,11 +47,12 @@ pub fn is_running(project: &Project, workspace: &str) -> Result<bool> {
 pub fn current(projects: &Projects) -> Result<String> {
     let output = run_captured(Command::new("tmux").args(["display-message", "-p", "#S"]))?;
     let session = output.trim();
-    let workspace = projects.iter().find_map(|project| {
+    let workspace = projects.list().iter().find_map(|project| {
         project
             .workspaces()
+            .iter()
             .find(|workspace| name(project, workspace) == session)
-            .map(|workspace| format!("{}/{workspace}", project.name()))
+            .map(|workspace| project.workspace_id(workspace))
     });
     Ok(workspace.unwrap_or_else(|| session.to_owned()))
 }
@@ -51,7 +66,9 @@ pub fn ensure_inside_tmux() -> Result<()> {
 
 /// `<project>/<workspace>`, with `_` replacing `.`, `:` and `$`, which tmux can't target.
 fn name(project: &Project, workspace: &str) -> String {
-    format!("{}/{workspace}", project.name()).replace(['.', ':', '$'], "_")
+    project
+        .workspace_id(workspace)
+        .replace(['.', ':', '$'], "_")
 }
 
 /// `=` matches the name exactly rather than as a prefix.

@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 #[derive(Debug, Serialize)]
 pub struct ProjectInfo {
@@ -17,14 +17,18 @@ pub struct ProjectInfo {
 }
 
 impl ProjectInfo {
-    fn new(project: &Project) -> Result<Self> {
+    fn new(project: &Project, running: &HashSet<String>) -> Result<Self> {
         Ok(Self {
             name: project.name().to_owned(),
             root: project.root().to_owned(),
             path: project.path(),
             workspaces: project
                 .workspaces()
-                .map(|workspace| WorkspaceInfo::new(project, workspace))
+                .iter()
+                .map(|workspace| {
+                    let id = project.workspace_id(workspace);
+                    WorkspaceInfo::new(project, workspace, running.contains(&id))
+                })
                 .collect::<Result<_>>()?,
         })
     }
@@ -39,18 +43,23 @@ pub struct WorkspaceInfo {
 }
 
 impl WorkspaceInfo {
-    fn new(project: &Project, workspace: &str) -> Result<Self> {
+    fn new(project: &Project, workspace: &str, running: bool) -> Result<Self> {
         Ok(Self {
-            id: format!("{}/{workspace}", project.name()),
+            id: project.workspace_id(workspace),
             name: workspace.to_owned(),
             path: project.workspace_path(workspace)?,
-            running: session::is_running(project, workspace)?,
+            running,
         })
     }
 }
 
 pub fn list(projects: &Projects) -> Result<Vec<ProjectInfo>> {
-    projects.iter().map(ProjectInfo::new).collect()
+    let running = session::running(projects)?;
+    projects
+        .list()
+        .iter()
+        .map(|project| ProjectInfo::new(project, &running))
+        .collect()
 }
 
 pub fn create(
@@ -62,7 +71,7 @@ pub fn create(
     let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
     project.add_workspace(&workspace)?;
     session::open(project, &workspace)?;
-    WorkspaceInfo::new(project, &workspace)
+    WorkspaceInfo::new(project, &workspace, true)
 }
 
 pub fn open(projects: &Projects, project: &str, workspace: &str) -> Result<()> {
@@ -82,5 +91,6 @@ pub fn clone(
     url: &str,
     name: Option<&str>,
 ) -> Result<ProjectInfo> {
-    ProjectInfo::new(projects.clone_project(root, url, name)?)
+    // A freshly cloned project has no sessions yet.
+    ProjectInfo::new(projects.clone_project(root, url, name)?, &HashSet::new())
 }

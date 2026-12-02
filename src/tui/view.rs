@@ -1,4 +1,4 @@
-use super::{Model, Panel, Row, command_tree::HelpGroup};
+use super::{Model, Panel, command_tree::HelpGroup};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
@@ -24,7 +24,7 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
     .areas(frame.area());
     frame.render_widget(header(model), header_area);
     let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
-    frame.render_stateful_widget(list, list_area, &mut model.list);
+    frame.render_stateful_widget(list, list_area, &mut model.cursor);
     if let Some(text) = panel {
         let block = Block::new().borders(Borders::TOP).border_style(Color::Blue);
         frame.render_widget(Paragraph::new(text).block(block), panel_area);
@@ -73,23 +73,18 @@ fn help_text(groups: &[HelpGroup]) -> Text<'static> {
 }
 
 fn header(model: &Model) -> Line<'static> {
-    let workspaces = model.rows.iter().filter_map(|row| match row {
-        Row::Workspace { workspace, .. } => Some(workspace),
-        Row::Project { .. } => None,
-    });
-    let projects = model
-        .rows
+    let workspaces: usize = model
+        .projects
+        .list()
         .iter()
-        .filter(|row| matches!(row, Row::Project { .. }));
+        .map(|project| project.workspaces().len())
+        .sum();
     Line::from_iter(
         [
             ("session", model.session.clone()),
-            ("projects", projects.count().to_string()),
-            ("workspaces", workspaces.clone().count().to_string()),
-            (
-                "running",
-                workspaces.filter(|w| w.running).count().to_string(),
-            ),
+            ("projects", model.projects.list().len().to_string()),
+            ("workspaces", workspaces.to_string()),
+            ("running", model.running.len().to_string()),
         ]
         .into_iter()
         .flat_map(|(label, value)| [format!("{label}: ").blue(), value.green(), "  ".into()]),
@@ -100,20 +95,19 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
     model
         .rows
         .iter()
-        .map(|row| match row {
-            Row::Project { path, .. } => Line::from(tilde(path, &model.home).dark_gray()),
-            Row::Workspace { workspace, .. } => {
-                let running = if workspace.running {
-                    "●".light_green()
-                } else {
-                    "○".into()
-                };
-                Line::from(vec![
-                    "  ".into(),
-                    running,
-                    " ".into(),
-                    workspace.id.clone().into(),
-                ])
+        .map(|row| {
+            let project = model.project(row.project);
+            match row.workspace {
+                None => Line::from(tilde(&project.path(), &model.home).dark_gray()),
+                Some(w) => {
+                    let id = project.workspace_id(&project.workspaces()[w]);
+                    let running = if model.running.contains(&id) {
+                        "●".light_green()
+                    } else {
+                        "○".into()
+                    };
+                    Line::from(vec!["  ".into(), running, " ".into(), id.into()])
+                }
             }
         })
         .collect()

@@ -8,7 +8,7 @@ use std::{
 
 pub const DEFAULT_WORKSPACE: &str = "default";
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Projects {
     /// Configured roots that exist.
     roots: Vec<PathBuf>,
@@ -91,10 +91,6 @@ impl Projects {
         self.get(&name)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &Project> {
-        self.projects.iter()
-    }
-
     pub fn get(&self, name: &str) -> Result<&Project> {
         self.projects
             .iter()
@@ -107,6 +103,10 @@ impl Projects {
             .iter_mut()
             .find(|project| project.name == name)
             .with_context(|| format!("no project named {name}"))
+    }
+
+    pub fn list(&self) -> &[Project] {
+        &self.projects
     }
 }
 
@@ -123,8 +123,13 @@ impl Project {
         self.root.join(&self.name)
     }
 
-    pub fn workspaces(&self) -> impl Iterator<Item = &str> {
-        self.workspaces.iter().map(String::as_str)
+    pub fn workspaces(&self) -> &[String] {
+        &self.workspaces
+    }
+
+    /// `<project>/<workspace>`, unique across all projects.
+    pub fn workspace_id(&self, workspace: &str) -> String {
+        format!("{}/{workspace}", self.name)
     }
 
     pub fn workspace_path(&self, name: &str) -> Result<PathBuf> {
@@ -260,8 +265,14 @@ mod tests {
         let projects = Projects::discover(&[root.path().to_path_buf()]).unwrap();
 
         let found: Vec<(&str, Vec<&str>)> = projects
+            .list()
             .iter()
-            .map(|project| (project.name(), project.workspaces().collect()))
+            .map(|project| {
+                (
+                    project.name(),
+                    project.workspaces().iter().map(String::as_str).collect(),
+                )
+            })
             .collect();
         assert_eq!(
             found,
@@ -308,17 +319,14 @@ mod tests {
 
         project.add_workspace("brave-otter").unwrap();
 
-        assert_eq!(
-            project.workspaces().collect::<Vec<_>>(),
-            ["default", "brave-otter"]
-        );
+        assert_eq!(project.workspaces(), ["default", "brave-otter"]);
         assert!(jj::is_workspace(&dir));
         assert!(dir.join(".git").is_file(), "not colocated");
         assert_eq!(jj_workspaces(), "brave-otter\ndefault\n");
 
         project.remove_workspace("brave-otter").unwrap();
 
-        assert_eq!(project.workspaces().collect::<Vec<_>>(), ["default"]);
+        assert_eq!(project.workspaces(), ["default"]);
         assert!(!dir.exists());
         assert_eq!(jj_workspaces(), "default\n");
         assert!(project.remove_workspace(DEFAULT_WORKSPACE).is_err());

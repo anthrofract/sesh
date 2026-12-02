@@ -25,6 +25,12 @@ impl CommandTree {
             root: Node::default(),
         };
         tree.bind("Commands", "Open", &[KeyCode::Enter], Message::Open);
+        tree.bind(
+            "Commands",
+            "Refresh",
+            &[KeyCode::Backspace],
+            Message::Refresh,
+        );
         tree
     }
 

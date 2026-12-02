@@ -11,6 +11,7 @@ use clap::{Parser, Subcommand};
 use config::Config;
 use project::Projects;
 use serde::Serialize;
+use std::path::PathBuf;
 
 /// Runs sesh
 #[derive(Debug, Parser)]
@@ -65,22 +66,26 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     session::ensure_inside_tmux()?;
     let config = Config::load()?;
-    let mut projects = Projects::discover(&config.roots)?;
     match cli.command {
-        None => tui::run(&projects, cli.popup)?,
-        Some(Command::Ls) => print_json(&actions::list(&projects)?)?,
-        Some(Command::Create { project, workspace }) => print_json(&actions::create(
+        None => tui::run(config.roots, cli.popup),
+        Some(command) => run_command(command, &config.roots),
+    }
+}
+
+fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
+    let mut projects = Projects::discover(roots)?;
+    match command {
+        Command::Ls => print_json(&actions::list(&projects)?)?,
+        Command::Create { project, workspace } => print_json(&actions::create(
             &mut projects,
             &project,
             workspace.as_deref(),
         )?)?,
-        Some(Command::Open { project, workspace }) => {
-            actions::open(&projects, &project, &workspace)?
-        }
-        Some(Command::Remove { project, workspace }) => {
+        Command::Open { project, workspace } => actions::open(&projects, &project, &workspace)?,
+        Command::Remove { project, workspace } => {
             actions::remove(&mut projects, &project, &workspace)?
         }
-        Some(Command::Clone { url, root, name }) => print_json(&actions::clone(
+        Command::Clone { url, root, name } => print_json(&actions::clone(
             &mut projects,
             &root,
             &url,

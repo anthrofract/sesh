@@ -3,8 +3,8 @@ mod terminal;
 mod view;
 
 use crate::{
-    actions::{self, WorkspaceInfo},
-    project::Projects,
+    actions,
+    project::{Project, Projects},
     session,
 };
 use anyhow::{Context, Result};
@@ -13,15 +13,18 @@ use ratatui::{
     crossterm::event::{self, Event, KeyCode, KeyEventKind},
     widgets::ListState,
 };
-use std::{env, path::PathBuf};
+use std::{collections::HashSet, env, iter, path::PathBuf};
 use terminal::Terminal;
 use view::view;
 
 struct Model {
+    roots: Vec<PathBuf>,
+    projects: Projects,
+    running: HashSet<String>,
     rows: Vec<Row>,
     session: String,
     home: PathBuf,
-    list: ListState,
+    cursor: ListState,
     commands: CommandTree,
     panel: Option<Panel>,
     popup: bool,
@@ -32,62 +35,86 @@ enum Panel {
     Help(Vec<HelpGroup>),
 }
 
-enum Row {
-    Project {
-        path: PathBuf,
-    },
-    Workspace {
-        project: String,
-        workspace: WorkspaceInfo,
-    },
+/// Indices into `Model::projects`; `workspace` is `None` on a project's own line.
+#[derive(Clone, Copy)]
+struct Row {
+    project: usize,
+    workspace: Option<usize>,
 }
 
 impl Model {
-    fn new(projects: &Projects, popup: bool) -> Result<Self> {
+    fn new(roots: Vec<PathBuf>, popup: bool) -> Result<Self> {
         let mut model = Self {
+            roots,
+            projects: Projects::default(),
+            running: HashSet::new(),
             rows: Vec::new(),
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
-            list: ListState::default(),
+            cursor: ListState::default(),
             commands: CommandTree::new(),
             panel: None,
             popup,
             quit: false,
         };
-        model.refresh(projects)?;
-        let current = model
-            .rows
-            .iter()
-            .position(
-                |row| matches!(row, Row::Workspace { workspace, .. } if workspace.id == model.session),
-            )
-            .unwrap_or(0);
-        model.list.select(Some(current));
+        model.load()?;
         Ok(model)
     }
 
-    fn refresh(&mut self, projects: &Projects) -> Result<()> {
-        self.rows = load_rows(projects)?;
-        self.session = session::current(projects)?;
+    /// Keeps the cursor on the selected row, or else the current session's row, or else the first.
+    fn load(&mut self) -> Result<()> {
+        let selected = self.selected().map(|row| self.row_id(row));
+        self.projects = Projects::discover(&self.roots)?;
+        self.rows = self
+            .projects
+            .list()
+            .iter()
+            .enumerate()
+            .flat_map(|(project, p)| {
+                let workspaces = (0..p.workspaces().len()).map(Some);
+                iter::once(None)
+                    .chain(workspaces)
+                    .map(move |workspace| Row { project, workspace })
+            })
+            .collect();
+        self.running = session::running(&self.projects)?;
+        self.session = session::current(&self.projects)?;
+        let index = selected
+            .and_then(|id| self.position(&id))
+            .or_else(|| self.position(&self.session))
+            .unwrap_or(0);
+        self.cursor.select(Some(index));
         Ok(())
     }
-}
 
-fn load_rows(projects: &Projects) -> Result<Vec<Row>> {
-    let mut rows = Vec::new();
-    for project in actions::list(projects)? {
-        rows.push(Row::Project { path: project.path });
-        rows.extend(
-            project
-                .workspaces
-                .into_iter()
-                .map(|workspace| Row::Workspace {
-                    project: project.name.clone(),
-                    workspace,
-                }),
-        );
+    fn project(&self, p: usize) -> &Project {
+        &self.projects.list()[p]
     }
-    Ok(rows)
+
+    fn selected(&self) -> Option<Row> {
+        self.rows.get(self.cursor.selected()?).copied()
+    }
+
+    /// The project's name, or the workspace's id, which never collide.
+    fn row_id(&self, row: Row) -> String {
+        let project = self.project(row.project);
+        match row.workspace {
+            None => project.name().to_owned(),
+            Some(w) => project.workspace_id(&project.workspaces()[w]),
+        }
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.rows.iter().position(|row| self.row_id(*row) == id)
+    }
+
+    fn after_action(&self) -> Message {
+        if self.popup {
+            Message::Quit
+        } else {
+            Message::Refresh
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -97,17 +124,18 @@ enum Message {
     MoveUp,
     ShowHelp,
     ClosePanel,
+    Refresh,
     Open,
 }
 
-pub fn run(projects: &Projects, popup: bool) -> Result<()> {
-    let mut model = Model::new(projects, popup)?;
+pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
+    let mut model = Model::new(roots, popup)?;
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
         let mut next = read_key()?.and_then(|key| message(&model.commands, key));
         while let Some(message) = next {
-            next = update(&mut model, projects, message)?;
+            next = update(&mut model, message)?;
         }
     }
     Ok(())
@@ -134,18 +162,18 @@ fn message(commands: &CommandTree, key: KeyCode) -> Option<Message> {
 }
 
 /// Returns a follow-up message to handle next, if any.
-fn update(model: &mut Model, projects: &Projects, message: Message) -> Result<Option<Message>> {
+fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
     let next = match message {
         Message::Quit => {
             model.quit = true;
             None
         }
         Message::MoveDown => {
-            model.list.select_next();
+            model.cursor.select_next();
             None
         }
         Message::MoveUp => {
-            model.list.select_previous();
+            model.cursor.select_previous();
             None
         }
         Message::ShowHelp => {
@@ -165,30 +193,25 @@ fn update(model: &mut Model, projects: &Projects, message: Message) -> Result<Op
             model.panel = None;
             None
         }
-        Message::Open => {
-            let selected = match model
-                .list
-                .selected()
-                .and_then(|index| model.rows.get(index))
-            {
-                Some(Row::Workspace { project, workspace }) => {
-                    Some((project.clone(), workspace.name.clone()))
-                }
-                _ => None,
-            };
-            match selected {
-                Some((project, workspace)) => {
-                    actions::open(projects, &project, &workspace)?;
-                    if model.popup {
-                        Some(Message::Quit)
-                    } else {
-                        model.refresh(projects)?;
-                        None
-                    }
-                }
-                None => None,
-            }
+        Message::Refresh => {
+            model.load()?;
+            None
         }
+        Message::Open => match model.selected() {
+            Some(Row {
+                project,
+                workspace: Some(workspace),
+            }) => {
+                let project = model.project(project);
+                actions::open(
+                    &model.projects,
+                    project.name(),
+                    &project.workspaces()[workspace],
+                )?;
+                Some(model.after_action())
+            }
+            _ => None,
+        },
     };
     Ok(next)
 }
