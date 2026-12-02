@@ -9,9 +9,9 @@ use ratatui::{
         execute,
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
-    style::Stylize,
+    style::{Color, Style, Stylize},
     text::Line,
-    widgets::List,
+    widgets::{List, ListState},
 };
 use std::{
     env,
@@ -19,6 +19,8 @@ use std::{
     panic,
     path::Path,
 };
+
+const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 
 pub fn run(projects: &Projects) -> Result<()> {
     let home = env::home_dir().context("could not determine the home directory")?;
@@ -39,11 +41,17 @@ pub fn run(projects: &Projects) -> Result<()> {
             ]));
         }
     }
+    let list = List::new(rows).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
+    let mut state = ListState::default().with_selected(Some(0));
     let mut terminal = Terminal::new()?;
     loop {
-        terminal.draw(|frame| frame.render_widget(List::new(rows.clone()), frame.area()))?;
-        if quit_pressed()? {
-            break Ok(());
+        terminal
+            .draw(|frame| frame.render_stateful_widget(list.clone(), frame.area(), &mut state))?;
+        match read_key()? {
+            Some(KeyCode::Char('q')) => break Ok(()),
+            Some(KeyCode::Char('j') | KeyCode::Down) => state.select_next(),
+            Some(KeyCode::Char('k') | KeyCode::Up) => state.select_previous(),
+            _ => {}
         }
     }
 }
@@ -55,14 +63,13 @@ fn tilde(path: &Path, home: &Path) -> String {
     }
 }
 
-fn quit_pressed() -> Result<bool> {
-    Ok(matches!(
-        event::read()?,
-        Event::Key(key) if key.kind == KeyEventKind::Press && key.code == KeyCode::Char('q')
-    ))
+fn read_key() -> Result<Option<KeyCode>> {
+    Ok(match event::read()? {
+        Event::Key(key) if key.kind == KeyEventKind::Press => Some(key.code),
+        _ => None,
+    })
 }
 
-/// Full-screen terminal that is restored when dropped or on panic.
 struct Terminal {
     backend: ratatui::Terminal<CrosstermBackend<Stdout>>,
 }
@@ -92,7 +99,6 @@ impl Drop for Terminal {
 }
 
 fn leave_terminal() -> io::Result<()> {
-    // Run every step even if one fails, so raw mode is never left on.
     let cursor = execute!(stdout(), Show);
     let screen = execute!(stdout(), LeaveAlternateScreen);
     let raw = disable_raw_mode();
