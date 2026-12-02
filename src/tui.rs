@@ -1,5 +1,5 @@
 use crate::{
-    actions::{self, ProjectInfo},
+    actions::{self, WorkspaceInfo},
     project::Projects,
     session,
 };
@@ -28,21 +28,48 @@ use std::{
 const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 
 struct Model {
-    projects: Vec<ProjectInfo>,
+    rows: Vec<Row>,
     session: String,
     home: PathBuf,
     list: ListState,
 }
 
+enum Row {
+    Project { path: PathBuf },
+    Workspace { workspace: WorkspaceInfo },
+}
+
 impl Model {
     fn new(projects: &Projects) -> Result<Self> {
+        let rows = load_rows(projects)?;
+        let session = session::current(projects)?;
+        let current = rows
+            .iter()
+            .position(
+                |row| matches!(row, Row::Workspace { workspace, .. } if workspace.id == session),
+            )
+            .unwrap_or(0);
         Ok(Self {
-            projects: actions::list(projects)?,
-            session: session::current(projects)?,
+            rows,
+            session,
             home: env::home_dir().context("could not determine the home directory")?,
-            list: ListState::default().with_selected(Some(0)),
+            list: ListState::default().with_selected(Some(current)),
         })
     }
+}
+
+fn load_rows(projects: &Projects) -> Result<Vec<Row>> {
+    let mut rows = Vec::new();
+    for project in actions::list(projects)? {
+        rows.push(Row::Project { path: project.path });
+        rows.extend(
+            project
+                .workspaces
+                .into_iter()
+                .map(|workspace| Row::Workspace { workspace }),
+        );
+    }
+    Ok(rows)
 }
 
 pub fn run(projects: &Projects) -> Result<()> {
@@ -67,19 +94,23 @@ fn view(model: &mut Model, frame: &mut Frame) {
     ])
     .areas(frame.area());
     frame.render_widget(header(model), header_area);
-    let list = List::new(rows(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
+    let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
     frame.render_stateful_widget(list, list_area, &mut model.list);
 }
 
 fn header(model: &Model) -> Line<'static> {
-    let workspaces = model
-        .projects
+    let workspaces = model.rows.iter().filter_map(|row| match row {
+        Row::Workspace { workspace, .. } => Some(workspace),
+        Row::Project { .. } => None,
+    });
+    let projects = model
+        .rows
         .iter()
-        .flat_map(|project| &project.workspaces);
+        .filter(|row| matches!(row, Row::Project { .. }));
     Line::from_iter(
         [
             ("session", model.session.clone()),
-            ("projects", model.projects.len().to_string()),
+            ("projects", projects.count().to_string()),
             ("workspaces", workspaces.clone().count().to_string()),
             (
                 "running",
@@ -91,25 +122,27 @@ fn header(model: &Model) -> Line<'static> {
     )
 }
 
-fn rows(model: &Model) -> Vec<Line<'static>> {
-    let mut rows = Vec::new();
-    for project in &model.projects {
-        rows.push(Line::from(tilde(&project.path, &model.home).blue()));
-        for workspace in &project.workspaces {
-            let running = if workspace.running {
-                "✓".green()
-            } else {
-                "✗".red()
-            };
-            rows.push(Line::from(vec![
-                "  ".into(),
-                running,
-                " ".into(),
-                workspace.name.clone().yellow(),
-            ]));
-        }
-    }
-    rows
+fn lines(model: &Model) -> Vec<Line<'static>> {
+    model
+        .rows
+        .iter()
+        .map(|row| match row {
+            Row::Project { path, .. } => Line::from(tilde(path, &model.home).blue()),
+            Row::Workspace { workspace, .. } => {
+                let running = if workspace.running {
+                    "✓".green()
+                } else {
+                    "✗".red()
+                };
+                Line::from(vec![
+                    "  ".into(),
+                    running,
+                    " ".into(),
+                    workspace.name.clone().yellow(),
+                ])
+            }
+        })
+        .collect()
 }
 
 fn tilde(path: &Path, home: &Path) -> String {
