@@ -26,6 +26,7 @@ struct Model {
     session: String,
     home: PathBuf,
     cursor: ListState,
+    select_after_load: Option<Row>,
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
@@ -39,11 +40,11 @@ enum Panel {
     Error(String),
 }
 
-/// Indices into `Model::projects`; `workspace` is `None` on a project's own line.
-#[derive(Clone, Copy)]
+/// `workspace` is `None` on a project's own line.
+#[derive(Clone, PartialEq)]
 struct Row {
-    project: usize,
-    workspace: Option<usize>,
+    project: String,
+    workspace: Option<String>,
 }
 
 impl Model {
@@ -56,6 +57,7 @@ impl Model {
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
+            select_after_load: None,
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
             panel: None,
@@ -66,53 +68,52 @@ impl Model {
         Ok(model)
     }
 
-    /// Keeps the cursor on the selected row, or else the current session's row, or else the first.
+    /// Selects `select_after_load`, or else keeps the selected row, or else the current session's
+    /// row, or else the first.
     fn load(&mut self) -> Result<()> {
-        let selected = self.selected().and_then(|row| self.row_id(row));
+        let selected = self
+            .select_after_load
+            .take()
+            .or_else(|| self.selected().cloned());
         self.projects = Projects::discover(&self.roots)?;
         self.rows = self
             .projects
             .list()
             .iter()
-            .enumerate()
-            .flat_map(|(project, p)| {
-                let workspaces = (0..p.workspaces().len()).map(Some);
+            .flat_map(|project| {
+                let workspaces = project.workspaces().iter().cloned().map(Some);
                 iter::once(None)
                     .chain(workspaces)
-                    .map(move |workspace| Row { project, workspace })
+                    .map(move |workspace| Row {
+                        project: project.name().to_owned(),
+                        workspace,
+                    })
             })
             .collect();
         self.running = session::running(&self.projects)?;
         self.session = session::current(&self.projects)?;
         let index = selected
-            .and_then(|id| self.position(&id))
-            .or_else(|| self.position(&self.session))
+            .and_then(|selected| self.rows.iter().position(|row| *row == selected))
+            .or_else(|| {
+                self.rows.iter().position(|row| {
+                    row.workspace
+                        .as_ref()
+                        .is_some_and(|w| self.project(row).workspace_id(w) == self.session)
+                })
+            })
             .unwrap_or(0);
         self.cursor.select(Some(index));
         Ok(())
     }
 
-    fn project(&self, p: usize) -> &Project {
-        &self.projects.list()[p]
+    fn project(&self, row: &Row) -> &Project {
+        self.projects
+            .get(&row.project)
+            .expect("rows are rebuilt whenever projects change")
     }
 
-    fn selected(&self) -> Option<Row> {
-        self.rows.get(self.cursor.selected()?).copied()
-    }
-
-    /// The project's name, or the workspace's id, which never collide.
-    fn row_id(&self, row: Row) -> Option<String> {
-        let project = self.projects.list().get(row.project)?;
-        match row.workspace {
-            None => Some(project.name().to_owned()),
-            Some(w) => Some(project.workspace_id(project.workspaces().get(w)?)),
-        }
-    }
-
-    fn position(&self, id: &str) -> Option<usize> {
-        self.rows
-            .iter()
-            .position(|row| self.row_id(*row).as_deref() == Some(id))
+    fn selected(&self) -> Option<&Row> {
+        self.rows.get(self.cursor.selected()?)
     }
 
     fn after_action(&self) -> Message {
@@ -133,6 +134,7 @@ enum Message {
     ClosePanel,
     Refresh,
     Open,
+    Create,
     Delete,
 }
 
@@ -236,35 +238,47 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.load()?;
             None
         }
-        Message::Open => match model.selected() {
+        Message::Open => match model.selected().cloned() {
             Some(Row {
                 project,
                 workspace: Some(workspace),
             }) => {
-                let project = model.project(project);
-                let workspace = &project.workspaces()[workspace];
-                actions::open(project, workspace)?;
-                let id = project.workspace_id(workspace);
+                let project = model.projects.get(&project)?;
+                actions::open(project, &workspace)?;
+                let id = project.workspace_id(&workspace);
                 model.panel = Some(Panel::Output(format!("Switched to session '{id}'.")));
                 Some(model.after_action())
             }
             _ => None,
         },
-        Message::Delete => match model.selected() {
+        Message::Create => match model.selected().cloned() {
+            Some(row) => {
+                let workspace = actions::create(model.projects.get_mut(&row.project)?, None)?;
+                model.panel = Some(Panel::Output(format!(
+                    "Created workspace and session '{}'.",
+                    workspace.id
+                )));
+                model.select_after_load = Some(Row {
+                    project: row.project,
+                    workspace: Some(workspace.name),
+                });
+                Some(model.after_action())
+            }
+            None => None,
+        },
+        Message::Delete => match model.selected().cloned() {
             Some(Row {
-                project: p,
-                workspace: Some(w),
+                project,
+                workspace: Some(workspace),
             }) => {
-                let project = &mut model.projects.list_mut()[p];
-                let workspace = project.workspaces()[w].clone();
-                actions::delete(project, &workspace)?;
-                let id = project.workspace_id(&workspace);
-                let project_row = model
-                    .rows
-                    .iter()
-                    .position(|row| row.project == p && row.workspace.is_none());
-                model.cursor.select(project_row);
+                let p = model.projects.get_mut(&project)?;
+                actions::delete(p, &workspace)?;
+                let id = p.workspace_id(&workspace);
                 model.panel = Some(Panel::Output(format!("Deleted workspace '{id}'.")));
+                model.select_after_load = Some(Row {
+                    project,
+                    workspace: None,
+                });
                 Some(model.after_action())
             }
             _ => None,

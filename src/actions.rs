@@ -62,12 +62,7 @@ pub fn list(projects: &Projects) -> Result<Vec<ProjectInfo>> {
         .collect()
 }
 
-pub fn create(
-    projects: &mut Projects,
-    project: &str,
-    workspace: Option<&str>,
-) -> Result<WorkspaceInfo> {
-    let project = projects.get_mut(project)?;
+pub fn create(project: &mut Project, workspace: Option<&str>) -> Result<WorkspaceInfo> {
     let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
     project.create_workspace(&workspace)?;
     session::open(project, &workspace)?;

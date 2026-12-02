@@ -30,6 +30,7 @@ impl CommandTree {
         let mut tree = Self {
             root: Node::default(),
         };
+        let c = KeyCode::Char('c');
         let d = KeyCode::Char('d');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
         tree.bind(
@@ -37,6 +38,13 @@ impl CommandTree {
             "Refresh",
             &[KeyCode::Backspace],
             Some(Message::Refresh),
+        );
+        tree.bind("Commands", "Create", &[c], None);
+        tree.bind(
+            "Create",
+            "Workspace and session with a random name",
+            &[c, c],
+            Some(Message::Create),
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind(

@@ -110,10 +110,6 @@ impl Projects {
     pub fn list(&self) -> &[Project] {
         &self.projects
     }
-
-    pub fn list_mut(&mut self) -> &mut [Project] {
-        &mut self.projects
-    }
 }
 
 impl Project {

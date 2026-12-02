@@ -78,8 +78,7 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
     match command {
         Command::Ls => print_json(&actions::list(&projects)?)?,
         Command::Create { project, workspace } => print_json(&actions::create(
-            &mut projects,
-            &project,
+            projects.get_mut(&project)?,
             workspace.as_deref(),
         )?)?,
         Command::Open { project, workspace } => actions::open(projects.get(&project)?, &workspace)?,

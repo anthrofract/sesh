@@ -110,11 +110,11 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
         .rows
         .iter()
         .map(|row| {
-            let project = model.project(row.project);
-            match row.workspace {
+            let project = model.project(row);
+            match &row.workspace {
                 None => Line::from(tilde(&project.path(), &model.home).dark_gray()),
-                Some(w) => {
-                    let id = project.workspace_id(&project.workspaces()[w]);
+                Some(workspace) => {
+                    let id = project.workspace_id(workspace);
                     let running = if model.running.contains(&id) {
                         "●".light_green()
                     } else {
