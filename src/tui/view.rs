@@ -1,4 +1,4 @@
-use super::{Input, Model, Panel, command_tree::HelpGroup, picker::Picker};
+use super::{Group, Input, Model, Panel, Row, command_tree::HelpGroup, picker::Picker};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -195,30 +195,40 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
     model
         .rows
         .iter()
-        .map(|row| {
-            let project = model.project(row);
-            match &row.workspace {
-                None => {
-                    let arrow = if model.folded.contains(&row.project) {
-                        "▸"
-                    } else {
-                        "▾"
-                    };
-                    let path = tilde(&project.path(), &model.home);
-                    Line::from(vec![arrow.dark_gray(), " ".into(), path.dark_gray()])
-                }
-                Some(workspace) => {
-                    let id = project.workspace_id(workspace);
-                    let running = if model.running.contains(&id) {
-                        "●".light_green()
-                    } else {
-                        "○".into()
-                    };
-                    Line::from(vec!["  ".into(), running, " ".into(), id.into()])
-                }
+        .map(|row| match row {
+            Row::Group(group) => {
+                let label = match group {
+                    Group::Active => "Active",
+                    Group::Inactive => "Inactive",
+                };
+                let folded = model.folded_groups.contains(group);
+                Line::from(vec![arrow(folded), " ".into(), label.yellow()])
+            }
+            Row::Project(name) => {
+                let path = tilde(&model.project(name).path(), &model.home);
+                let folded = model.folded.contains(name);
+                Line::from(vec![
+                    "  ".into(),
+                    arrow(folded),
+                    " ".into(),
+                    path.dark_gray(),
+                ])
+            }
+            Row::Workspace { project, workspace } => {
+                let id = model.project(project).workspace_id(workspace);
+                let running = if model.running.contains(&id) {
+                    "●".light_green()
+                } else {
+                    "○".into()
+                };
+                Line::from(vec!["      ".into(), running, " ".into(), id.into()])
             }
         })
         .collect()
+}
+
+fn arrow(folded: bool) -> Span<'static> {
+    if folded { "▸" } else { "▾" }.dark_gray()
 }
 
 pub(super) fn tilde(path: &Path, home: &Path) -> String {

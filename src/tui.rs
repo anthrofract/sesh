@@ -31,6 +31,7 @@ struct Model {
     running: HashSet<String>,
     rows: Vec<Row>,
     folded: HashSet<String>,
+    folded_groups: HashSet<Group>,
     session: String,
     home: PathBuf,
     cursor: ListState,
@@ -96,11 +97,17 @@ impl Input {
     }
 }
 
-/// `workspace` is `None` on a project's own line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Group {
+    Active,
+    Inactive,
+}
+
 #[derive(Clone, PartialEq)]
-struct Row {
-    project: String,
-    workspace: Option<String>,
+enum Row {
+    Group(Group),
+    Project(String),
+    Workspace { project: String, workspace: String },
 }
 
 impl Model {
@@ -111,6 +118,7 @@ impl Model {
             running: HashSet::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
+            folded_groups: HashSet::from([Group::Inactive]),
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
@@ -138,61 +146,90 @@ impl Model {
         Ok(())
     }
 
-    /// Selects `selected`, unfolding its project if it's a workspace, or else the current session's
-    /// row, or else the first.
+    /// Selects `selected`, unfolding its group and, for a workspace, its project. Otherwise selects
+    /// the current session's row, or else the first.
     fn build_rows(&mut self, selected: Option<Row>) {
-        if let Some(Row {
-            project,
-            workspace: Some(_),
-        }) = &selected
+        let project = match &selected {
+            Some(Row::Workspace { project, .. }) => {
+                self.folded.remove(project);
+                Some(project)
+            }
+            Some(Row::Project(project)) => Some(project),
+            _ => None,
+        };
+        if let Some(group) = project
+            .and_then(|project| self.projects.get(project).ok())
+            .map(|project| self.group(project))
         {
-            self.folded.remove(project);
+            self.folded_groups.remove(&group);
         }
         self.rows = self
-            .sorted_projects()
+            .groups()
             .into_iter()
-            .flat_map(|project| {
-                let workspaces = if self.folded.contains(project.name()) {
-                    &[]
+            .flat_map(|(group, projects)| {
+                let rows = if self.folded_groups.contains(&group) {
+                    Vec::new()
                 } else {
-                    project.workspaces()
+                    projects
+                        .into_iter()
+                        .flat_map(|project| self.project_rows(project))
+                        .collect()
                 };
-                iter::once(None)
-                    .chain(workspaces.iter().cloned().map(Some))
-                    .map(move |workspace| Row {
-                        project: project.name().to_owned(),
-                        workspace,
-                    })
+                iter::once(Row::Group(group)).chain(rows)
             })
             .collect();
         let index = selected
             .and_then(|selected| self.rows.iter().position(|row| *row == selected))
             .or_else(|| {
                 self.rows.iter().position(|row| {
-                    row.workspace
-                        .as_ref()
-                        .is_some_and(|w| self.project(row).workspace_id(w) == self.session)
+                    matches!(row, Row::Workspace { project, workspace }
+                        if self.project(project).workspace_id(workspace) == self.session)
                 })
             })
             .unwrap_or(0);
         self.cursor.select(Some(index));
     }
 
-    /// Projects with a running session first, each group keeping discovery order.
-    fn sorted_projects(&self) -> Vec<&Project> {
-        let (active, inactive): (Vec<_>, Vec<_>) =
-            self.projects.list().iter().partition(|project| {
-                project
-                    .workspaces()
-                    .iter()
-                    .any(|workspace| self.running.contains(&project.workspace_id(workspace)))
-            });
-        active.into_iter().chain(inactive).collect()
+    fn project_rows(&self, project: &Project) -> Vec<Row> {
+        let name = project.name();
+        let workspaces = if self.folded.contains(name) {
+            &[]
+        } else {
+            project.workspaces()
+        };
+        iter::once(Row::Project(name.to_owned()))
+            .chain(workspaces.iter().map(|workspace| Row::Workspace {
+                project: name.to_owned(),
+                workspace: workspace.clone(),
+            }))
+            .collect()
     }
 
-    fn project(&self, row: &Row) -> &Project {
+    /// Each group keeps discovery order.
+    fn groups(&self) -> [(Group, Vec<&Project>); 2] {
+        let (active, inactive): (Vec<_>, Vec<_>) = self
+            .projects
+            .list()
+            .iter()
+            .partition(|project| self.group(project) == Group::Active);
+        [(Group::Active, active), (Group::Inactive, inactive)]
+    }
+
+    fn group(&self, project: &Project) -> Group {
+        let running = project
+            .workspaces()
+            .iter()
+            .any(|workspace| self.running.contains(&project.workspace_id(workspace)));
+        if running {
+            Group::Active
+        } else {
+            Group::Inactive
+        }
+    }
+
+    fn project(&self, name: &str) -> &Project {
         self.projects
-            .get(&row.project)
+            .get(name)
             .expect("rows are rebuilt whenever projects change")
     }
 
@@ -372,18 +409,26 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             }
         }
         Message::ToggleFold => {
-            if let Some(row) = model.selected().cloned() {
-                let fold = row.workspace.is_some() || !model.folded.contains(&row.project);
-                if fold {
-                    model.folded.insert(row.project.clone());
-                } else {
-                    model.folded.remove(&row.project);
+            let selected = match model.selected().cloned() {
+                Some(Row::Group(group)) => {
+                    if !model.folded_groups.remove(&group) {
+                        model.folded_groups.insert(group);
+                    }
+                    Some(Row::Group(group))
                 }
-                model.build_rows(Some(Row {
-                    project: row.project,
-                    workspace: None,
-                }));
-            }
+                Some(Row::Project(project)) => {
+                    if !model.folded.remove(&project) {
+                        model.folded.insert(project.clone());
+                    }
+                    Some(Row::Project(project))
+                }
+                Some(Row::Workspace { project, .. }) => {
+                    model.folded.insert(project.clone());
+                    Some(Row::Project(project))
+                }
+                None => None,
+            };
+            model.build_rows(selected);
             None
         }
         Message::ShowHelp => {
@@ -408,8 +453,9 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         Message::Find { open } => {
             model.pending_keys.clear();
             let candidates = model
-                .sorted_projects()
+                .groups()
                 .into_iter()
+                .flat_map(|(_, projects)| projects)
                 .flat_map(|project| {
                     project.workspaces().iter().map(|workspace| {
                         let id = project.workspace_id(workspace);
@@ -434,10 +480,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             None
         }
         Message::Open => match model.selected().cloned() {
-            Some(Row {
-                project,
-                workspace: Some(workspace),
-            }) => {
+            Some(Row::Workspace { project, workspace }) => {
                 let project = model.projects.get(&project)?;
                 let started = actions::open(project, &workspace)?;
                 let id = project.workspace_id(&workspace);
@@ -449,21 +492,26 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 model.panel = Some(Panel::Output(message));
                 Some(model.after_action())
             }
+            Some(Row::Group(_)) => bail!(invalid_selection()),
             _ => None,
         },
         Message::New => match model.selected().cloned() {
-            Some(row) => new_workspace(model, row.project, None)?,
+            Some(Row::Project(project) | Row::Workspace { project, .. }) => {
+                new_workspace(model, project, None)?
+            }
+            Some(Row::Group(_)) => bail!(invalid_selection()),
             None => None,
         },
-        Message::NewNamed => {
-            if let Some(row) = model.selected() {
-                let project = row.project.clone();
+        Message::NewNamed => match model.selected().cloned() {
+            Some(Row::Project(project) | Row::Workspace { project, .. }) => {
                 let prompt = format!("New in '{project}'");
                 let action = InputAction::NewWorkspace { project };
                 model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
+                None
             }
-            None
-        }
+            Some(Row::Group(_)) => bail!(invalid_selection()),
+            None => None,
+        },
         Message::Clone { named } => {
             let input = Input::new("Clone URL".to_owned(), "", InputAction::CloneUrl { named });
             model.panel = Some(Panel::Input(Box::new(input)));
@@ -506,9 +554,9 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                             .workspaces()
                             .iter()
                             .find(|workspace| project.workspace_id(workspace) == id)
-                            .map(|workspace| Row {
+                            .map(|workspace| Row::Workspace {
                                 project: project.name().to_owned(),
-                                workspace: Some(workspace.clone()),
+                                workspace: workspace.clone(),
                             })
                     });
                     model.build_rows(row);
@@ -521,7 +569,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                         model.select_after_load = model
                             .rows
                             .iter()
-                            .find(|row| row.project != project)
+                            .find(|row| matches!(row, Row::Project(name) if *name != project))
                             .cloned();
                         Some(model.after_action())
                     } else {
@@ -544,10 +592,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             _ => None,
         },
         Message::Delete => match model.selected().cloned() {
-            Some(Row {
-                project,
-                workspace: Some(workspace),
-            }) => {
+            Some(Row::Workspace { project, workspace }) => {
                 let p = model.projects.get_mut(&project)?;
                 let killed = actions::delete_workspace(p, &workspace)?;
                 let id = p.workspace_id(&workspace);
@@ -557,28 +602,20 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                     format!("Deleted workspace '{id}'.")
                 };
                 model.panel = Some(Panel::Output(message));
-                model.select_after_load = Some(Row {
-                    project,
-                    workspace: None,
-                });
+                model.select_after_load = Some(Row::Project(project));
                 Some(model.after_action())
             }
-            Some(Row {
-                project,
-                workspace: None,
-            }) => {
+            Some(Row::Project(project)) => {
                 let prompt = format!("Completely delete project '{project}' (y/yes)");
                 let action = InputAction::DeleteProject { project };
                 model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
                 None
             }
+            Some(Row::Group(_)) => bail!(invalid_selection()),
             None => None,
         },
         Message::DeleteSession => match model.selected().cloned() {
-            Some(Row {
-                project,
-                workspace: Some(workspace),
-            }) => {
+            Some(Row::Workspace { project, workspace }) => {
                 let project = model.projects.get(&project)?;
                 let id = project.workspace_id(&workspace);
                 if !actions::delete_session(project, &workspace)? {
@@ -587,10 +624,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 model.panel = Some(Panel::Output(format!("Deleted session '{id}'.")));
                 Some(Message::Refresh)
             }
-            Some(Row {
-                project,
-                workspace: None,
-            }) => {
+            Some(Row::Project(project)) => {
                 let p = model.projects.get(&project)?;
                 let count = p
                     .workspaces()
@@ -606,6 +640,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
                 None
             }
+            Some(Row::Group(_)) => bail!(invalid_selection()),
             None => None,
         },
     };
@@ -614,6 +649,10 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
 
 fn confirmed(answer: &str) -> bool {
     matches!(answer.to_lowercase().as_str(), "y" | "yes")
+}
+
+fn invalid_selection() -> UserError {
+    UserError("Invalid selection.".to_owned())
 }
 
 fn new_workspace(
@@ -626,9 +665,9 @@ fn new_workspace(
         "Created workspace '{}'.",
         workspace.id
     )));
-    model.select_after_load = Some(Row {
+    model.select_after_load = Some(Row::Workspace {
         project,
-        workspace: Some(workspace.name),
+        workspace: workspace.name,
     });
     Ok(Some(Message::Refresh))
 }
@@ -641,9 +680,6 @@ fn clone_project(
 ) -> Result<Option<Message>> {
     let project = actions::clone(&mut model.projects, root, url, name)?;
     model.panel = Some(Panel::Output(format!("Cloned project '{}'.", project.name)));
-    model.select_after_load = Some(Row {
-        project: project.name,
-        workspace: None,
-    });
+    model.select_after_load = Some(Row::Project(project.name));
     Ok(Some(Message::Refresh))
 }
