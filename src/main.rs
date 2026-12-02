@@ -24,7 +24,11 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Run the TUI
-    Tui,
+    Tui {
+        /// Key presses to replay at startup, such as `o` to find and open a workspace
+        #[arg(long)]
+        keys: Option<String>,
+    },
     /// List workspaces
     Ls,
     /// Create a new workspace
@@ -73,12 +77,12 @@ enum Command {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if matches!(cli.command, Command::Tui) {
+    if matches!(cli.command, Command::Tui { .. }) {
         session::ensure_inside_tmux()?;
     }
     let config = Config::load()?;
     match cli.command {
-        Command::Tui => tui::run(config)?,
+        Command::Tui { keys } => tui::run(config, keys.as_deref())?,
         Command::Ls => {
             let projects = Projects::discover(&config.roots)?;
             print_json(&actions::list(&projects)?)?;

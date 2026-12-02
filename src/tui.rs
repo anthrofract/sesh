@@ -259,12 +259,17 @@ enum Message {
     Start { prompt: bool },
 }
 
-pub fn run(config: Config) -> Result<()> {
+/// Replays `keys` as key presses before the first draw, such as `o` to find and open a workspace.
+pub fn run(config: Config, keys: Option<&str>) -> Result<()> {
     let mut model = Model::new(config)?;
+    for key in keys.into_iter().flat_map(str::chars) {
+        let next = message(&mut model, KeyEvent::from(KeyCode::Char(key)));
+        handle(&mut model, next)?;
+    }
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
-        let mut next = match event::read()? {
+        let next = match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => message(&mut model, key),
             Event::Mouse(MouseEvent {
                 kind, column, row, ..
@@ -280,15 +285,21 @@ pub fn run(config: Config) -> Result<()> {
             }
             _ => None,
         };
-        while let Some(message) = next {
-            next = match update(&mut model, message) {
-                Ok(next) => next,
-                Err(err) => {
-                    model.panel = Some(Panel::Error(err.downcast::<UserError>()?.0));
-                    None
-                }
-            };
-        }
+        handle(&mut model, next)?;
+    }
+    Ok(())
+}
+
+/// Handles `next` and its follow-ups, showing user errors in the panel.
+fn handle(model: &mut Model, mut next: Option<Message>) -> Result<()> {
+    while let Some(message) = next {
+        next = match update(model, message) {
+            Ok(next) => next,
+            Err(err) => {
+                model.panel = Some(Panel::Error(err.downcast::<UserError>()?.0));
+                None
+            }
+        };
     }
     Ok(())
 }
