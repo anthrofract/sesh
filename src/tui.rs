@@ -11,7 +11,10 @@ use crate::{
 use anyhow::{Context, Result};
 use command_tree::{CommandTree, HelpGroup, Lookup};
 use ratatui::{
-    crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    crossterm::event::{
+        self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+    },
+    layout::{Position, Rect},
     style::Style,
     widgets::ListState,
 };
@@ -28,6 +31,7 @@ struct Model {
     session: String,
     home: PathBuf,
     cursor: ListState,
+    list_area: Rect,
     select_after_load: Option<Row>,
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
@@ -82,6 +86,7 @@ impl Model {
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
+            list_area: Rect::ZERO,
             select_after_load: None,
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
@@ -163,6 +168,7 @@ enum Message {
     CreateNamed,
     SubmitInput,
     Delete,
+    Click(Position),
 }
 
 pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
@@ -170,7 +176,16 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
-        let mut next = read_key()?.and_then(|key| message(&mut model, key));
+        let mut next = match event::read()? {
+            Event::Key(key) if key.kind == KeyEventKind::Press => message(&mut model, key),
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                ..
+            }) => Some(Message::Click(Position::new(column, row))),
+            _ => None,
+        };
         while let Some(message) = next {
             next = match update(&mut model, message) {
                 Ok(next) => next,
@@ -255,6 +270,15 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         }
         Message::MoveUp => {
             model.cursor.select_previous();
+            None
+        }
+        Message::Click(position) => {
+            if model.list_area.contains(position) {
+                let index = model.cursor.offset() + usize::from(position.y - model.list_area.y);
+                if index < model.rows.len() {
+                    model.cursor.select(Some(index));
+                }
+            }
             None
         }
         Message::ShowHelp => {
@@ -364,11 +388,4 @@ fn create_workspace(
         workspace: Some(workspace.name),
     });
     Ok(Some(model.after_action()))
-}
-
-fn read_key() -> Result<Option<KeyEvent>> {
-    Ok(match event::read()? {
-        Event::Key(key) if key.kind == KeyEventKind::Press => Some(key),
-        _ => None,
-    })
 }

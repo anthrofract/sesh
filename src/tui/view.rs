@@ -32,6 +32,7 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
     .areas(frame.area());
     frame.render_widget(header(model), header_area);
     let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
+    model.list_area = list_area;
     frame.render_stateful_widget(list, list_area, &mut model.cursor);
     if let Some(paragraph) = paragraph {
         frame.render_widget(paragraph, panel_area);
