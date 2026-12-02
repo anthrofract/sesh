@@ -1,7 +1,7 @@
 //! User actions, combining jj workspaces with their tmux sessions.
 
 use crate::{
-    project::{DEFAULT_WORKSPACE, Project, Projects},
+    project::{Project, Projects},
     session,
 };
 use anyhow::Result;
@@ -9,12 +9,31 @@ use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Debug, Serialize)]
+pub struct ProjectInfo {
+    pub name: String,
+    pub root: PathBuf,
+    pub path: PathBuf,
+    pub workspaces: Vec<WorkspaceInfo>,
+}
+
+impl ProjectInfo {
+    fn new(project: &Project) -> Result<Self> {
+        Ok(Self {
+            name: project.name().to_owned(),
+            root: project.root().to_owned(),
+            path: project.path(),
+            workspaces: project
+                .workspaces()
+                .map(|workspace| WorkspaceInfo::new(project, workspace))
+                .collect::<Result<_>>()?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct WorkspaceInfo {
     pub id: String,
-    pub root: PathBuf,
-    pub project: String,
-    pub project_path: PathBuf,
-    pub workspace: String,
+    pub name: String,
     pub path: PathBuf,
     pub running: bool,
 }
@@ -23,25 +42,15 @@ impl WorkspaceInfo {
     fn new(project: &Project, workspace: &str) -> Result<Self> {
         Ok(Self {
             id: format!("{}/{workspace}", project.name()),
-            root: project.root().to_owned(),
-            project: project.name().to_owned(),
-            project_path: project.path(),
-            workspace: workspace.to_owned(),
+            name: workspace.to_owned(),
             path: project.workspace_path(workspace)?,
             running: session::is_running(project, workspace)?,
         })
     }
 }
 
-pub fn list(projects: &Projects) -> Result<Vec<WorkspaceInfo>> {
-    projects
-        .iter()
-        .flat_map(|project| {
-            project
-                .workspaces()
-                .map(|workspace| WorkspaceInfo::new(project, workspace))
-        })
-        .collect()
+pub fn list(projects: &Projects) -> Result<Vec<ProjectInfo>> {
+    projects.iter().map(ProjectInfo::new).collect()
 }
 
 pub fn create(
@@ -72,7 +81,6 @@ pub fn clone(
     root: &str,
     url: &str,
     name: Option<&str>,
-) -> Result<WorkspaceInfo> {
-    let project = projects.clone_project(root, url, name)?;
-    WorkspaceInfo::new(project, DEFAULT_WORKSPACE)
+) -> Result<ProjectInfo> {
+    ProjectInfo::new(projects.clone_project(root, url, name)?)
 }

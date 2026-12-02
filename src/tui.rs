@@ -20,14 +20,14 @@ use std::{
 
 pub fn run(projects: &Projects) -> Result<()> {
     let home = env::home_dir().context("could not determine the home directory")?;
-    let rows: Vec<String> = actions::list(projects)?
-        .iter()
-        .map(|info| {
-            let running = if info.running { "✓" } else { "✗" };
-            let project = tilde(&info.project_path, &home);
-            format!("{running} {project} {}", info.workspace)
-        })
-        .collect();
+    let mut rows = Vec::new();
+    for project in actions::list(projects)? {
+        rows.push(tilde(&project.path, &home));
+        for workspace in project.workspaces {
+            let running = if workspace.running { "✓" } else { "✗" };
+            rows.push(format!("  {running} {}", workspace.name));
+        }
+    }
     let mut terminal = Terminal::new()?;
     loop {
         terminal.draw(|frame| frame.render_widget(List::new(rows.clone()), frame.area()))?;
