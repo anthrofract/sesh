@@ -1,3 +1,4 @@
+mod command_tree;
 mod terminal;
 mod view;
 
@@ -7,6 +8,7 @@ use crate::{
     session,
 };
 use anyhow::{Context, Result};
+use command_tree::CommandTree;
 use ratatui::{
     crossterm::event::{self, Event, KeyCode, KeyEventKind},
     widgets::ListState,
@@ -68,6 +70,7 @@ fn load_rows(projects: &Projects) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+#[derive(Clone, Copy)]
 enum Message {
     Quit,
     MoveDown,
@@ -90,22 +93,26 @@ pub fn run(projects: &Projects) -> Result<()> {
 }
 
 fn tui_loop(model: &mut Model) -> Result<Exit> {
+    let commands = CommandTree::new();
     let mut terminal = Terminal::new()?;
     loop {
         terminal.draw(|frame| view(model, frame))?;
-        if let Some(exit) = read_key()?.and_then(message).and_then(|m| update(model, m)) {
+        if let Some(exit) = read_key()?
+            .and_then(|key| message(&commands, key))
+            .and_then(|m| update(model, m))
+        {
             break Ok(exit);
         }
     }
 }
 
-fn message(key: KeyCode) -> Option<Message> {
+/// Navigation keys are handled before the command tree, so they always work.
+fn message(commands: &CommandTree, key: KeyCode) -> Option<Message> {
     match key {
         KeyCode::Char('q') => Some(Message::Quit),
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
-        KeyCode::Enter => Some(Message::Open),
-        _ => None,
+        _ => commands.message(&[key]),
     }
 }
 
