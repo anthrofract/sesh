@@ -243,15 +243,17 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
         let mut next = match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => message(&mut model, key),
             Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(button),
-                column,
-                row,
-                ..
-            }) => match button {
-                MouseButton::Left => Some(Message::Click(Position::new(column, row))),
-                MouseButton::Right => Some(Message::RightClick(Position::new(column, row))),
-                MouseButton::Middle => None,
-            },
+                kind, column, row, ..
+            }) => {
+                let position = Position::new(column, row);
+                match kind {
+                    MouseEventKind::Down(MouseButton::Left) => Some(Message::Click(position)),
+                    MouseEventKind::Down(MouseButton::Right) => Some(Message::RightClick(position)),
+                    MouseEventKind::ScrollDown => Some(Message::MoveDown),
+                    MouseEventKind::ScrollUp => Some(Message::MoveUp),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         while let Some(message) = next {
