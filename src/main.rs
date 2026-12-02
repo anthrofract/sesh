@@ -16,13 +16,10 @@ use std::path::PathBuf;
 
 /// Runs sesh
 #[derive(Debug, Parser)]
-#[command(version, args_conflicts_with_subcommands = true)]
+#[command(version)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// Quit the TUI after switching to a session, for running it in a tmux popup
-    #[arg(long)]
-    popup: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -70,7 +67,7 @@ fn main() -> Result<()> {
     }
     let config = Config::load()?;
     match cli.command {
-        None => tui::run(config.roots, cli.popup),
+        None => tui::run(config.roots),
         Some(command) => run_command(command, &config.roots),
     }
 }

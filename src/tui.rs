@@ -40,7 +40,6 @@ struct Model {
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
-    popup: bool,
     quit: bool,
 }
 
@@ -111,7 +110,7 @@ enum Row {
 }
 
 impl Model {
-    fn new(roots: Vec<PathBuf>, popup: bool) -> Result<Self> {
+    fn new(roots: Vec<PathBuf>) -> Result<Self> {
         let mut model = Self {
             roots,
             projects: Projects::default(),
@@ -127,7 +126,6 @@ impl Model {
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
             panel: None,
-            popup,
             quit: false,
         };
         model.load()?;
@@ -235,14 +233,6 @@ impl Model {
     fn selected(&self) -> Option<&Row> {
         self.rows.get(self.cursor.selected()?)
     }
-
-    fn after_action(&self) -> Message {
-        if self.popup {
-            Message::Quit
-        } else {
-            Message::Refresh
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -266,8 +256,8 @@ enum Message {
     Find { open: bool },
 }
 
-pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
-    let mut model = Model::new(roots, popup)?;
+pub fn run(roots: Vec<PathBuf>) -> Result<()> {
+    let mut model = Model::new(roots)?;
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
@@ -475,16 +465,8 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         }
         Message::Open => match model.selected().cloned() {
             Some(Row::Workspace { project, workspace }) => {
-                let project = model.projects.get(&project)?;
-                let started = actions::open(project, &workspace)?;
-                let id = project.workspace_id(&workspace);
-                let message = if started {
-                    format!("Started and switched to session '{id}'.")
-                } else {
-                    format!("Switched to session '{id}'.")
-                };
-                model.panel = Some(Panel::Output(message));
-                Some(model.after_action())
+                actions::open(model.projects.get(&project)?, &workspace)?;
+                Some(Message::Quit)
             }
             Some(Row::Group(_)) => bail!(invalid_selection()),
             _ => None,
@@ -565,7 +547,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                             .iter()
                             .find(|row| matches!(row, Row::Project(name) if *name != project))
                             .cloned();
-                        Some(model.after_action())
+                        Some(Message::Refresh)
                     } else {
                         None
                     }
@@ -597,7 +579,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 };
                 model.panel = Some(Panel::Output(message));
                 model.select_after_load = Some(Row::Project(project));
-                Some(model.after_action())
+                Some(Message::Refresh)
             }
             Some(Row::Project(project)) => {
                 let prompt = format!("Completely delete project '{project}' (y/yes)");

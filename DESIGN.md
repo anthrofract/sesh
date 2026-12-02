@@ -66,7 +66,7 @@ sesh tracks agent status (idle, working, blocked, done, error) through OSC 7501,
 - Feels like majjit: multi-key command sequences with transient-menu style help popups.
 - Shows projects with their workspaces, including whether each session is running and the agent's status.
 - Refreshes live, gathering data in the background so the UI never blocks.
-- Works either run ad hoc, for example in a tmux popup, or kept open in a persistent session. The design does not assume either.
+- Quits after opening a workspace, so it suits running ad hoc, for example in a tmux popup.
 
 ## Plan
 

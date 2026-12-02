@@ -7,10 +7,9 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use std::{collections::HashSet, env, os::unix::process::CommandExt, path::Path, process::Command};
 
-pub fn open(project: &Project, workspace: &str) -> Result<bool> {
+pub fn open(project: &Project, workspace: &str) -> Result<()> {
     let name = name(project, workspace);
-    let started = !exists(&name)?;
-    if started {
+    if !exists(&name)? {
         create(&name, &project.workspace_path(workspace)?)?;
     }
     if inside_tmux() {
@@ -18,7 +17,7 @@ pub fn open(project: &Project, workspace: &str) -> Result<bool> {
     } else {
         attach(&name)?;
     }
-    Ok(started)
+    Ok(())
 }
 
 pub fn close(project: &Project, workspace: &str) -> Result<bool> {

@@ -68,7 +68,7 @@ pub fn new_workspace(project: &mut Project, workspace: Option<&str>) -> Result<W
     WorkspaceInfo::new(project, &workspace, false)
 }
 
-pub fn open(project: &Project, workspace: &str) -> Result<bool> {
+pub fn open(project: &Project, workspace: &str) -> Result<()> {
     session::open(project, workspace)
 }
 
