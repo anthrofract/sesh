@@ -52,11 +52,11 @@ pub fn close(project: &Project, workspace: &str) -> Result<bool> {
 
 /// Closes the session sesh runs in last, so the others still close.
 pub fn close_all(project: &Project) -> Result<usize> {
-    let output = tmux(&["display-message", "-p", "#S"])?;
+    let current = current_name()?;
     let (current, others): (Vec<_>, Vec<_>) = project
         .workspaces()
         .iter()
-        .partition(|workspace| name(project, workspace) == output.trim());
+        .partition(|workspace| name(project, workspace) == current);
     let closed = others
         .into_iter()
         .chain(current)
@@ -90,8 +90,7 @@ pub fn running(projects: &Projects) -> Result<HashSet<String>> {
 /// The id of the workspace whose session sesh runs in, or tmux's name for the session if it
 /// belongs to no workspace.
 pub fn current(projects: &Projects) -> Result<String> {
-    let output = tmux(&["display-message", "-p", "#S"])?;
-    let session = output.trim();
+    let session = current_name()?;
     let workspace = projects.list().iter().find_map(|project| {
         project
             .workspaces()
@@ -99,7 +98,7 @@ pub fn current(projects: &Projects) -> Result<String> {
             .find(|workspace| name(project, workspace) == session)
             .map(|workspace| project.workspace_id(workspace))
     });
-    Ok(workspace.unwrap_or_else(|| session.to_owned()))
+    Ok(workspace.unwrap_or(session))
 }
 
 pub fn ensure_inside_tmux() -> Result<()> {
@@ -107,6 +106,17 @@ pub fn ensure_inside_tmux() -> Result<()> {
         bail!("sesh must be run inside tmux");
     }
     Ok(())
+}
+
+/// `$TMUX` ends with the id of the session sesh runs in. Without a target, tmux would use
+/// `$TMUX_PANE`, which popups don't set, and fall back to the most recently active session.
+fn current_name() -> Result<String> {
+    let variable = env::var("TMUX").context("sesh must be run inside tmux")?;
+    let (_, id) = variable
+        .rsplit_once(',')
+        .context("$TMUX has no session id")?;
+    let output = tmux(&["display-message", "-p", "-t", &format!("${id}"), "#S"])?;
+    Ok(output.trim().to_owned())
 }
 
 fn inside_tmux() -> bool {
