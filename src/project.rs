@@ -69,17 +69,17 @@ impl Projects {
             .roots
             .iter()
             .find(|path| path.file_name() == Some(root.as_ref()))
-            .ok_or_else(|| UserError(format!("no root named {root}")))?
+            .ok_or_else(|| UserError(format!("No root named '{root}'.")))?
             .clone();
         let name = name.unwrap_or_else(|| repo_name(url)).to_owned();
         if Path::new(&name).file_name() != Some(name.as_ref()) {
             bail!(UserError(format!(
-                "invalid project name {name}: it must be a single directory name"
+                "Invalid project name '{name}': it must be a single directory name."
             )));
         }
         if let Ok(other) = self.get(&name) {
             bail!(UserError(format!(
-                "project {name} already exists in {}",
+                "Project '{name}' already exists in '{}'.",
                 other.path().display()
             )));
         }
@@ -157,12 +157,12 @@ impl Project {
     pub fn create_workspace(&mut self, name: &str) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
             bail!(UserError(format!(
-                "invalid workspace name {name}: it must be a single directory name"
+                "Invalid workspace name '{name}': it must be a single directory name."
             )));
         }
         if self.has_workspace(name) {
             bail!(UserError(format!(
-                "project {} already has a workspace {name}",
+                "Project '{}' already has a workspace '{name}'.",
                 self.name
             )));
         }
@@ -179,7 +179,7 @@ impl Project {
     pub fn delete_workspace(&mut self, name: &str) -> Result<()> {
         if name == DEFAULT_WORKSPACE {
             bail!(UserError(
-                "the default workspace can't be deleted".to_owned()
+                "The default workspace can't be deleted.".to_owned()
             ));
         }
         let dir = self.workspace_path(name)?;
