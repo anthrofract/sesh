@@ -35,8 +35,13 @@ struct Model {
 }
 
 enum Row {
-    Project { path: PathBuf },
-    Workspace { workspace: WorkspaceInfo },
+    Project {
+        path: PathBuf,
+    },
+    Workspace {
+        project: String,
+        workspace: WorkspaceInfo,
+    },
 }
 
 impl Model {
@@ -66,7 +71,10 @@ fn load_rows(projects: &Projects) -> Result<Vec<Row>> {
             project
                 .workspaces
                 .into_iter()
-                .map(|workspace| Row::Workspace { workspace }),
+                .map(|workspace| Row::Workspace {
+                    project: project.name.clone(),
+                    workspace,
+                }),
         );
     }
     Ok(rows)
@@ -74,13 +82,30 @@ fn load_rows(projects: &Projects) -> Result<Vec<Row>> {
 
 pub fn run(projects: &Projects) -> Result<()> {
     let mut model = Model::new(projects)?;
+    if let Some((project, workspace)) = tui_loop(&mut model)? {
+        actions::open(projects, &project, &workspace)?;
+    }
+    Ok(())
+}
+
+/// Returns the project and name of the workspace picked with enter, or `None` on quit.
+fn tui_loop(model: &mut Model) -> Result<Option<(String, String)>> {
     let mut terminal = Terminal::new()?;
     loop {
-        terminal.draw(|frame| view(&mut model, frame))?;
+        terminal.draw(|frame| view(model, frame))?;
         match read_key()? {
-            Some(KeyCode::Char('q')) => break Ok(()),
+            Some(KeyCode::Char('q')) => break Ok(None),
             Some(KeyCode::Char('j') | KeyCode::Down) => model.list.select_next(),
             Some(KeyCode::Char('k') | KeyCode::Up) => model.list.select_previous(),
+            Some(KeyCode::Enter) => {
+                if let Some(Row::Workspace { project, workspace }) = model
+                    .list
+                    .selected()
+                    .and_then(|index| model.rows.get(index))
+                {
+                    break Ok(Some((project.clone(), workspace.name.clone())));
+                }
+            }
             _ => {}
         }
     }
