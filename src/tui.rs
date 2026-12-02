@@ -1,4 +1,8 @@
-use crate::{actions, project::Projects, session};
+use crate::{
+    actions::{self, ProjectInfo},
+    project::Projects,
+    session,
+};
 use anyhow::{Context, Result};
 use ratatui::{
     Frame,
@@ -18,19 +22,64 @@ use std::{
     env,
     io::{self, Stdout, stdout},
     panic,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 
+struct Model {
+    projects: Vec<ProjectInfo>,
+    session: String,
+    home: PathBuf,
+    list: ListState,
+}
+
+impl Model {
+    fn new(projects: &Projects) -> Result<Self> {
+        Ok(Self {
+            projects: actions::list(projects)?,
+            session: session::current(projects)?,
+            home: env::home_dir().context("could not determine the home directory")?,
+            list: ListState::default().with_selected(Some(0)),
+        })
+    }
+}
+
 pub fn run(projects: &Projects) -> Result<()> {
-    let home = env::home_dir().context("could not determine the home directory")?;
-    let infos = actions::list(projects)?;
-    let workspaces = infos.iter().flat_map(|project| &project.workspaces);
-    let header = Line::from_iter(
+    let mut model = Model::new(projects)?;
+    let mut terminal = Terminal::new()?;
+    loop {
+        terminal.draw(|frame| view(&mut model, frame))?;
+        match read_key()? {
+            Some(KeyCode::Char('q')) => break Ok(()),
+            Some(KeyCode::Char('j') | KeyCode::Down) => model.list.select_next(),
+            Some(KeyCode::Char('k') | KeyCode::Up) => model.list.select_previous(),
+            _ => {}
+        }
+    }
+}
+
+fn view(model: &mut Model, frame: &mut Frame) {
+    let [header_area, _, list_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(frame.area());
+    frame.render_widget(header(model), header_area);
+    let list = List::new(rows(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
+    frame.render_stateful_widget(list, list_area, &mut model.list);
+}
+
+fn header(model: &Model) -> Line<'static> {
+    let workspaces = model
+        .projects
+        .iter()
+        .flat_map(|project| &project.workspaces);
+    Line::from_iter(
         [
-            ("session", session::current(projects)?),
-            ("projects", infos.len().to_string()),
+            ("session", model.session.clone()),
+            ("projects", model.projects.len().to_string()),
             ("workspaces", workspaces.clone().count().to_string()),
             (
                 "running",
@@ -39,11 +88,14 @@ pub fn run(projects: &Projects) -> Result<()> {
         ]
         .into_iter()
         .flat_map(|(label, value)| [format!("{label}: ").blue(), value.green(), "  ".into()]),
-    );
+    )
+}
+
+fn rows(model: &Model) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
-    for project in infos {
-        rows.push(Line::from(tilde(&project.path, &home).blue()));
-        for workspace in project.workspaces {
+    for project in &model.projects {
+        rows.push(Line::from(tilde(&project.path, &model.home).blue()));
+        for workspace in &project.workspaces {
             let running = if workspace.running {
                 "✓".green()
             } else {
@@ -53,31 +105,11 @@ pub fn run(projects: &Projects) -> Result<()> {
                 "  ".into(),
                 running,
                 " ".into(),
-                workspace.name.yellow(),
+                workspace.name.clone().yellow(),
             ]));
         }
     }
-    let list = List::new(rows).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
-    let mut state = ListState::default().with_selected(Some(0));
-    let mut terminal = Terminal::new()?;
-    loop {
-        terminal.draw(|frame| {
-            let [header_area, _, list_area] = Layout::vertical([
-                Constraint::Length(1),
-                Constraint::Length(1),
-                Constraint::Fill(1),
-            ])
-            .areas(frame.area());
-            frame.render_widget(&header, header_area);
-            frame.render_stateful_widget(list.clone(), list_area, &mut state);
-        })?;
-        match read_key()? {
-            Some(KeyCode::Char('q')) => break Ok(()),
-            Some(KeyCode::Char('j') | KeyCode::Down) => state.select_next(),
-            Some(KeyCode::Char('k') | KeyCode::Up) => state.select_previous(),
-            _ => {}
-        }
-    }
+    rows
 }
 
 fn tilde(path: &Path, home: &Path) -> String {
