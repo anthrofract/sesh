@@ -54,9 +54,9 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
             Row::Project { path, .. } => Line::from(tilde(path, &model.home).dark_gray()),
             Row::Workspace { workspace, .. } => {
                 let running = if workspace.running {
-                    "●".green()
+                    "●".light_green()
                 } else {
-                    "●".red()
+                    "○".into()
                 };
                 Line::from(vec![
                     "  ".into(),

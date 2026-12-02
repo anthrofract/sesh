@@ -12,7 +12,7 @@ pub const DEFAULT_WORKSPACE: &str = "default";
 pub struct Projects {
     /// Configured roots that exist.
     roots: Vec<PathBuf>,
-    /// Sorted by name.
+    /// Sorted by path.
     projects: Vec<Project>,
 }
 
@@ -59,7 +59,7 @@ impl Projects {
                 });
             }
         }
-        projects.sort_by(|a, b| a.name.cmp(&b.name));
+        projects.sort_by_key(Project::path);
         Ok(Self { roots, projects })
     }
 
@@ -87,7 +87,7 @@ impl Projects {
             name: name.clone(),
             workspaces: vec![DEFAULT_WORKSPACE.to_owned()],
         });
-        self.projects.sort_by(|a, b| a.name.cmp(&b.name));
+        self.projects.sort_by_key(Project::path);
         self.get(&name)
     }
 
