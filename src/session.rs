@@ -4,7 +4,6 @@ use crate::{command::run_captured, project::Project};
 use anyhow::{Context, Result, bail};
 use std::{env, path::Path, process::Command};
 
-/// Starts the session first if it isn't running.
 pub fn open(project: &Project, workspace: &str) -> Result<()> {
     let name = name(project, workspace);
     if !exists(&name)? {
@@ -33,7 +32,7 @@ pub fn ensure_inside_tmux() -> Result<()> {
     Ok(())
 }
 
-/// `<project>/<workspace>`, with `_` replacing `.`, `:` and `$`, which break tmux targets.
+/// `<project>/<workspace>`, with `_` replacing `.`, `:` and `$`, which tmux can't target.
 fn name(project: &Project, workspace: &str) -> String {
     format!("{}/{workspace}", project.name()).replace(['.', ':', '$'], "_")
 }

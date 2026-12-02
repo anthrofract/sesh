@@ -1,7 +1,7 @@
 //! User actions, combining jj workspaces with their tmux sessions.
 
 use crate::{
-    project::{Project, Projects},
+    project::{DEFAULT_WORKSPACE, Project, Projects},
     session,
 };
 use anyhow::Result;
@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceInfo {
-    /// `<project>/<workspace>`
     id: String,
     root: PathBuf,
     project: String,
@@ -64,4 +63,14 @@ pub fn remove(projects: &mut Projects, project: &str, workspace: &str) -> Result
     let project = projects.get_mut(project)?;
     project.remove_workspace(workspace)?;
     session::close(project, workspace)
+}
+
+pub fn clone(
+    projects: &mut Projects,
+    root: &str,
+    url: &str,
+    name: Option<&str>,
+) -> Result<WorkspaceInfo> {
+    let project = projects.clone_project(root, url, name)?;
+    WorkspaceInfo::new(project, DEFAULT_WORKSPACE)
 }

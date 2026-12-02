@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, bail};
 use std::process::Command;
 
-/// Returns stdout, or an error containing stderr.
 pub fn run_captured(command: &mut Command) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let output = command

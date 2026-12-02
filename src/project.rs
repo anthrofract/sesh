@@ -8,9 +8,13 @@ use std::{
 
 pub const DEFAULT_WORKSPACE: &str = "default";
 
-/// Sorted by name. Names are unique.
 #[derive(Debug)]
-pub struct Projects(Vec<Project>);
+pub struct Projects {
+    /// Configured roots that exist.
+    roots: Vec<PathBuf>,
+    /// Sorted by name.
+    projects: Vec<Project>,
+}
 
 /// A jj repo at `<root>/<name>`, with one workspace per subdirectory.
 #[derive(Debug)]
@@ -22,7 +26,6 @@ pub struct Project {
 }
 
 impl Projects {
-    /// Missing roots are skipped, and a project name in more than one root is an error.
     pub fn discover(roots: &[PathBuf]) -> Result<Self> {
         let roots = roots
             .iter()
@@ -35,8 +38,8 @@ impl Projects {
             })
             .collect::<Result<Vec<_>>>()?;
         let mut projects: Vec<Project> = Vec::new();
-        for root in roots {
-            let paths = entries(&root)?
+        for root in &roots {
+            let paths = entries(root)?
                 .into_iter()
                 .filter(|path| jj::is_workspace(&path.join(DEFAULT_WORKSPACE)));
             for path in paths {
@@ -57,22 +60,50 @@ impl Projects {
             }
         }
         projects.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(Self(projects))
+        Ok(Self { roots, projects })
+    }
+
+    /// `root` is a configured root's directory name.
+    pub fn clone_project(&mut self, root: &str, url: &str, name: Option<&str>) -> Result<&Project> {
+        let root = self
+            .roots
+            .iter()
+            .find(|path| path.file_name() == Some(root.as_ref()))
+            .with_context(|| format!("no root named {root}"))?
+            .clone();
+        let name = name.unwrap_or_else(|| repo_name(url)).to_owned();
+        if Path::new(&name).file_name() != Some(name.as_ref()) {
+            bail!("invalid project name {name}: it must be a single directory name");
+        }
+        if let Ok(other) = self.get(&name) {
+            bail!(
+                "project {name} already exists in {}",
+                other.path().display()
+            );
+        }
+        jj::clone(url, &root.join(&name).join(DEFAULT_WORKSPACE))?;
+        self.projects.push(Project {
+            root,
+            name: name.clone(),
+            workspaces: vec![DEFAULT_WORKSPACE.to_owned()],
+        });
+        self.projects.sort_by(|a, b| a.name.cmp(&b.name));
+        self.get(&name)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Project> {
-        self.0.iter()
+        self.projects.iter()
     }
 
     pub fn get(&self, name: &str) -> Result<&Project> {
-        self.0
+        self.projects
             .iter()
             .find(|project| project.name == name)
             .with_context(|| format!("no project named {name}"))
     }
 
     pub fn get_mut(&mut self, name: &str) -> Result<&mut Project> {
-        self.0
+        self.projects
             .iter_mut()
             .find(|project| project.name == name)
             .with_context(|| format!("no project named {name}"))
@@ -103,7 +134,7 @@ impl Project {
         Ok(self.path().join(name))
     }
 
-    /// Two random BIP39 words, such as `brave-oven`, not used by another workspace.
+    /// Two random BIP39 words, such as `brave-oven`.
     pub fn unused_workspace_name(&self) -> String {
         let words = bip39::Language::English.word_list();
         let mut rng = rand::rng();
@@ -116,10 +147,9 @@ impl Project {
         }
     }
 
-    /// The name must be a single directory name, so the workspace stays inside the project.
     pub fn add_workspace(&mut self, name: &str) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
-            bail!("invalid workspace name {name}");
+            bail!("invalid workspace name {name}: it must be a single directory name");
         }
         if self.has_workspace(name) {
             bail!("project {} already has a workspace {name}", self.name);
@@ -134,7 +164,6 @@ impl Project {
         Ok(())
     }
 
-    /// Also deletes the workspace's directory.
     pub fn remove_workspace(&mut self, name: &str) -> Result<()> {
         if name == DEFAULT_WORKSPACE {
             bail!("the default workspace can't be removed");
@@ -173,6 +202,15 @@ fn sort_workspaces(workspaces: &mut [String]) {
             .cmp(&(b != DEFAULT_WORKSPACE))
             .then_with(|| a.cmp(b))
     });
+}
+
+/// `hashi` for `git@github.com:org/hashi.git`.
+fn repo_name(url: &str) -> &str {
+    let name = Path::new(url)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(url);
+    name.strip_suffix(".git").unwrap_or(name)
 }
 
 fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -284,5 +322,36 @@ mod tests {
         assert!(!dir.exists());
         assert_eq!(jj_workspaces(), "default\n");
         assert!(project.remove_workspace(DEFAULT_WORKSPACE).is_err());
+    }
+
+    #[test]
+    fn clones_projects() {
+        let (source, root) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let repo = source.path().join("hashi.git");
+        let init = std::process::Command::new("jj")
+            .args(["git", "init", "--colocate"])
+            .arg(&repo)
+            .output()
+            .unwrap();
+        assert!(init.status.success(), "{init:?}");
+        let url = repo.to_str().unwrap();
+        let root_name = root.path().file_name().unwrap().to_str().unwrap();
+        let mut projects = Projects::discover(&[root.path().to_path_buf()]).unwrap();
+
+        let project = projects.clone_project(root_name, url, None).unwrap();
+
+        assert_eq!(project.name(), "hashi");
+        let default = project.default_workspace_path();
+        assert!(jj::is_workspace(&default));
+        assert!(default.join(".git").is_dir(), "not colocated");
+        let rediscovered = Projects::discover(&[root.path().to_path_buf()]).unwrap();
+        assert_eq!(rediscovered.get("hashi").unwrap().path(), project.path());
+        assert!(projects.clone_project(root_name, url, None).is_err());
+        assert!(
+            projects
+                .clone_project(root_name, url, Some("../x"))
+                .is_err()
+        );
+        assert!(projects.clone_project("nope", url, Some("x")).is_err());
     }
 }

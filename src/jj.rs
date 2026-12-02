@@ -6,7 +6,7 @@ pub fn is_workspace(dir: &Path) -> bool {
     dir.join(".jj").is_dir()
 }
 
-/// Creates a colocated workspace at trunk. `repo` is any existing workspace of the repo.
+/// `repo` is any workspace of the repo.
 pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
     run_captured(
         jj(repo)
@@ -24,9 +24,19 @@ pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Also removes its git worktree, but leaves its files in place.
+/// Also removes its git worktree.
 pub fn forget_workspace(repo: &Path, name: &str) -> Result<()> {
     run_captured(jj(repo).args(["workspace", "forget", name]))?;
+    Ok(())
+}
+
+pub fn clone(url: &str, dir: &Path) -> Result<()> {
+    // `--` keeps a URL starting with `-` from being read as a flag.
+    run_captured(
+        Command::new("jj")
+            .args(["git", "clone", "--colocate", "--", url])
+            .arg(dir),
+    )?;
     Ok(())
 }
 

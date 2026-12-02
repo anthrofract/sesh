@@ -13,7 +13,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// Returns the defaults when the file doesn't exist.
     pub fn load() -> Result<Self> {
         let home = env::home_dir().context("could not determine the home directory")?;
         let path = config_dir(&home).join("sesh").join("config.toml");
@@ -36,7 +35,7 @@ impl Config {
     }
 }
 
-/// `$XDG_CONFIG_HOME`, falling back to `~/.config` when it's unset or not absolute.
+/// `$XDG_CONFIG_HOME`, or `~/.config` when it's unset or relative.
 fn config_dir(home: &Path) -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

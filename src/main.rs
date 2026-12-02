@@ -44,14 +44,13 @@ enum Command {
         /// Workspace to remove
         workspace: String,
     },
-    /// Clone a git repo as a new project
+    /// Clone a git repo as a new project, without starting its session
     Clone {
         /// URL of the git repo
         url: String,
-        /// Root to clone into, as a path or a root's directory name; defaults to
-        /// the first configured root
+        /// Configured root to clone into, by directory name, such as `work` for `~/work`
         #[arg(long)]
-        root: Option<String>,
+        root: String,
         /// Project name; defaults to the repo name from the URL
         #[arg(long)]
         name: Option<String>,
@@ -74,7 +73,12 @@ fn main() -> Result<()> {
         Command::Remove { project, workspace } => {
             actions::remove(&mut projects, &project, &workspace)?
         }
-        Command::Clone { .. } => todo!(),
+        Command::Clone { url, root, name } => print_json(&actions::clone(
+            &mut projects,
+            &root,
+            &url,
+            name.as_deref(),
+        )?)?,
     }
     Ok(())
 }
