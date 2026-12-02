@@ -11,9 +11,11 @@ use crate::{
 use anyhow::{Context, Result};
 use command_tree::{CommandTree, HelpGroup, Lookup};
 use ratatui::{
-    crossterm::event::{self, Event, KeyCode, KeyEventKind},
+    crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    style::Style,
     widgets::ListState,
 };
+use ratatui_textarea::TextArea;
 use std::{collections::HashSet, env, iter, path::PathBuf};
 use terminal::Terminal;
 use view::view;
@@ -38,6 +40,29 @@ enum Panel {
     Help(Vec<HelpGroup>),
     Output(String),
     Error(String),
+    Input(Box<Input>),
+}
+
+struct Input {
+    prompt: String,
+    textarea: TextArea<'static>,
+    action: InputAction,
+}
+
+enum InputAction {
+    CreateWorkspace { project: String },
+}
+
+impl Input {
+    fn new(prompt: String, action: InputAction) -> Self {
+        let mut textarea = TextArea::default();
+        textarea.set_cursor_line_style(Style::default());
+        Self {
+            prompt,
+            textarea,
+            action,
+        }
+    }
 }
 
 /// `workspace` is `None` on a project's own line.
@@ -135,6 +160,8 @@ enum Message {
     Refresh,
     Open,
     Create,
+    CreateNamed,
+    SubmitInput,
     Delete,
 }
 
@@ -165,9 +192,24 @@ const NAVIGATION_HELP: [(&str, &str); 5] = [
     ("q", "Quit"),
 ];
 
+/// While an input is open, every key goes to it except `Enter` and `Esc`.
+fn message(model: &mut Model, key: KeyEvent) -> Option<Message> {
+    match &mut model.panel {
+        Some(Panel::Input(input)) => match key.code {
+            KeyCode::Enter => Some(Message::SubmitInput),
+            KeyCode::Esc => Some(Message::ClosePanel),
+            _ => {
+                input.textarea.input(key);
+                None
+            }
+        },
+        _ => command_message(model, key.code),
+    }
+}
+
 /// Navigation keys are handled before the command tree, so they always work. Commands from the tree
 /// close the panel.
-fn message(model: &mut Model, key: KeyCode) -> Option<Message> {
+fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
     match key {
         KeyCode::Char('q') => Some(Message::Quit),
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
@@ -257,19 +299,29 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             _ => None,
         },
         Message::Create => match model.selected().cloned() {
-            Some(row) => {
-                let workspace = actions::create(model.projects.get_mut(&row.project)?, None)?;
-                model.panel = Some(Panel::Output(format!(
-                    "Created workspace and session '{}'.",
-                    workspace.id
-                )));
-                model.select_after_load = Some(Row {
-                    project: row.project,
-                    workspace: Some(workspace.name),
-                });
-                Some(model.after_action())
-            }
+            Some(row) => create_workspace(model, row.project, None)?,
             None => None,
+        },
+        Message::CreateNamed => {
+            if let Some(row) = model.selected() {
+                let project = row.project.clone();
+                let prompt = format!("Create in '{project}'");
+                let action = InputAction::CreateWorkspace { project };
+                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, action))));
+            }
+            None
+        }
+        Message::SubmitInput => match model.panel.take() {
+            Some(Panel::Input(input)) => {
+                let value = input.textarea.lines()[0].trim().to_owned();
+                match input.action {
+                    _ if value.is_empty() => None,
+                    InputAction::CreateWorkspace { project } => {
+                        create_workspace(model, project, Some(&value))?
+                    }
+                }
+            }
+            _ => None,
         },
         Message::Delete => match model.selected().cloned() {
             Some(Row {
@@ -297,9 +349,26 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
     Ok(next)
 }
 
-fn read_key() -> Result<Option<KeyCode>> {
+fn create_workspace(
+    model: &mut Model,
+    project: String,
+    name: Option<&str>,
+) -> Result<Option<Message>> {
+    let workspace = actions::create(model.projects.get_mut(&project)?, name)?;
+    model.panel = Some(Panel::Output(format!(
+        "Created workspace and session '{}'.",
+        workspace.id
+    )));
+    model.select_after_load = Some(Row {
+        project,
+        workspace: Some(workspace.name),
+    });
+    Ok(Some(model.after_action()))
+}
+
+fn read_key() -> Result<Option<KeyEvent>> {
     Ok(match event::read()? {
-        Event::Key(key) if key.kind == KeyEventKind::Press => Some(key.code),
+        Event::Key(key) if key.kind == KeyEventKind::Press => Some(key),
         _ => None,
     })
 }

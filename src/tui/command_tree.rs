@@ -42,9 +42,15 @@ impl CommandTree {
         tree.bind("Commands", "Create", &[c], None);
         tree.bind(
             "Create",
-            "Workspace and session with a random name",
+            "Random workspace and session",
             &[c, c],
             Some(Message::Create),
+        );
+        tree.bind(
+            "Create",
+            "Named workspace and session",
+            &[c, KeyCode::Char('C')],
+            Some(Message::CreateNamed),
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind(

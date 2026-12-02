@@ -1,7 +1,7 @@
-use super::{Model, Panel, command_tree::HelpGroup};
+use super::{Input, Model, Panel, command_tree::HelpGroup};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Style, Stylize},
     text::{Line, Span, Text},
     widgets::{Block, Borders, List, Paragraph, Wrap},
@@ -12,16 +12,17 @@ const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 const HELP_COLUMN_GAP: usize = 4;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
-    let panel = model.panel.as_ref().map(|panel| {
-        let block = Block::new().borders(Borders::TOP).border_style(Color::Blue);
-        Paragraph::new(panel_text(panel))
-            .block(block)
+    let paragraph = model.panel.as_ref().and_then(panel_text).map(|text| {
+        Paragraph::new(text)
+            .block(panel_block())
             .wrap(Wrap { trim: false })
     });
-    // The wrapped text and border, plus a blank line below.
-    let panel_height = panel.as_ref().map_or(0, |paragraph| {
-        paragraph.line_count(frame.area().width) as u16 + 1
-    });
+    // A blank line below the panel's content and top border.
+    let panel_height = match (&model.panel, &paragraph) {
+        (Some(Panel::Input(_)), _) => 3,
+        (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
+        _ => 0,
+    };
     let [header_area, _, list_area, panel_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -32,17 +33,44 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
     frame.render_widget(header(model), header_area);
     let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
     frame.render_stateful_widget(list, list_area, &mut model.cursor);
-    if let Some(paragraph) = panel {
+    if let Some(paragraph) = paragraph {
         frame.render_widget(paragraph, panel_area);
+    }
+    if let Some(Panel::Input(input)) = &model.panel {
+        render_input(input, frame, panel_area);
     }
 }
 
-fn panel_text(panel: &Panel) -> Text<'static> {
+fn panel_block() -> Block<'static> {
+    Block::new().borders(Borders::TOP).border_style(Color::Blue)
+}
+
+/// The text of every panel except an input, which `render_input` draws.
+fn panel_text(panel: &Panel) -> Option<Text<'static>> {
     match panel {
-        Panel::Help(groups) => help_text(groups),
-        Panel::Output(text) => indented(text).into(),
-        Panel::Error(text) => Text::from(indented(text)).red(),
+        Panel::Help(groups) => Some(help_text(groups)),
+        Panel::Output(text) => Some(indented(text).into()),
+        Panel::Error(text) => Some(Text::from(indented(text)).red()),
+        Panel::Input(_) => None,
     }
+}
+
+/// The prompt in bold blue, followed by the text field.
+fn render_input(input: &Input, frame: &mut Frame, area: Rect) {
+    let block = panel_block();
+    let line = Rect {
+        height: 1,
+        ..block.inner(area)
+    };
+    frame.render_widget(block, area);
+    let prompt = Line::from(format!(" {}: ", input.prompt)).blue().bold();
+    let [prompt_area, text_area] = Layout::horizontal([
+        Constraint::Length(prompt.width() as u16),
+        Constraint::Fill(1),
+    ])
+    .areas(line);
+    frame.render_widget(prompt, prompt_area);
+    frame.render_widget(&input.textarea, text_area);
 }
 
 fn indented(text: &str) -> Vec<Line<'static>> {
