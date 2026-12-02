@@ -1,4 +1,4 @@
-use crate::{actions, project::Projects};
+use crate::{actions, project::Projects, session};
 use anyhow::{Context, Result};
 use ratatui::{
     Frame,
@@ -9,6 +9,7 @@ use ratatui::{
         execute,
         terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
     },
+    layout::{Constraint, Layout},
     style::{Color, Style, Stylize},
     text::Line,
     widgets::{List, ListState},
@@ -24,8 +25,23 @@ const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 
 pub fn run(projects: &Projects) -> Result<()> {
     let home = env::home_dir().context("could not determine the home directory")?;
+    let infos = actions::list(projects)?;
+    let workspaces = infos.iter().flat_map(|project| &project.workspaces);
+    let header = Line::from_iter(
+        [
+            ("session", session::current(projects)?),
+            ("projects", infos.len().to_string()),
+            ("workspaces", workspaces.clone().count().to_string()),
+            (
+                "running",
+                workspaces.filter(|w| w.running).count().to_string(),
+            ),
+        ]
+        .into_iter()
+        .flat_map(|(label, value)| [format!("{label}: ").blue(), value.green(), "  ".into()]),
+    );
     let mut rows = Vec::new();
-    for project in actions::list(projects)? {
+    for project in infos {
         rows.push(Line::from(tilde(&project.path, &home).blue()));
         for workspace in project.workspaces {
             let running = if workspace.running {
@@ -45,8 +61,16 @@ pub fn run(projects: &Projects) -> Result<()> {
     let mut state = ListState::default().with_selected(Some(0));
     let mut terminal = Terminal::new()?;
     loop {
-        terminal
-            .draw(|frame| frame.render_stateful_widget(list.clone(), frame.area(), &mut state))?;
+        terminal.draw(|frame| {
+            let [header_area, _, list_area] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Fill(1),
+            ])
+            .areas(frame.area());
+            frame.render_widget(&header, header_area);
+            frame.render_stateful_widget(list.clone(), list_area, &mut state);
+        })?;
         match read_key()? {
             Some(KeyCode::Char('q')) => break Ok(()),
             Some(KeyCode::Char('j') | KeyCode::Down) => state.select_next(),

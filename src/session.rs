@@ -1,6 +1,9 @@
 //! The tmux session of each workspace.
 
-use crate::{command::run_captured, project::Project};
+use crate::{
+    command::run_captured,
+    project::{Project, Projects},
+};
 use anyhow::{Context, Result, bail};
 use std::{env, path::Path, process::Command};
 
@@ -23,6 +26,20 @@ pub fn close(project: &Project, workspace: &str) -> Result<()> {
 
 pub fn is_running(project: &Project, workspace: &str) -> Result<bool> {
     exists(&name(project, workspace))
+}
+
+/// The id of the workspace whose session sesh runs in, or tmux's name for the session if it
+/// belongs to no workspace.
+pub fn current(projects: &Projects) -> Result<String> {
+    let output = run_captured(Command::new("tmux").args(["display-message", "-p", "#S"]))?;
+    let session = output.trim();
+    let workspace = projects.iter().find_map(|project| {
+        project
+            .workspaces()
+            .find(|workspace| name(project, workspace) == session)
+            .map(|workspace| format!("{}/{workspace}", project.name()))
+    });
+    Ok(workspace.unwrap_or_else(|| session.to_owned()))
 }
 
 pub fn ensure_inside_tmux() -> Result<()> {
