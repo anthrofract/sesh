@@ -19,22 +19,36 @@ pub struct HelpGroup {
     pub entries: Vec<(String, String)>,
 }
 
+pub enum Lookup {
+    Command(Message),
+    Prefix(Vec<HelpGroup>),
+    Unbound,
+}
+
 impl CommandTree {
     pub fn new() -> Self {
         let mut tree = Self {
             root: Node::default(),
         };
-        tree.bind("Commands", "Open", &[KeyCode::Enter], Message::Open);
+        let d = KeyCode::Char('d');
+        tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
         tree.bind(
             "Commands",
             "Refresh",
             &[KeyCode::Backspace],
-            Message::Refresh,
+            Some(Message::Refresh),
+        );
+        tree.bind("Commands", "Delete", &[d], None);
+        tree.bind(
+            "Delete",
+            "Selected workspace and session",
+            &[d, d],
+            Some(Message::Delete),
         );
         tree
     }
 
-    fn bind(&mut self, group: &str, description: &str, keys: &[KeyCode], message: Message) {
+    fn bind(&mut self, group: &str, description: &str, keys: &[KeyCode], message: Option<Message>) {
         let (last, prefix) = keys.split_last().expect("bindings have at least one key");
         let parent = prefix.iter().fold(&mut self.root, |node, key| {
             node.children.entry(*key).or_default()
@@ -47,13 +61,21 @@ impl CommandTree {
                 entries: vec![entry],
             }),
         }
-        parent.children.entry(*last).or_default().message = Some(message);
+        parent.children.entry(*last).or_default().message = message;
     }
 
-    pub fn message(&self, keys: &[KeyCode]) -> Option<Message> {
-        keys.iter()
-            .try_fold(&self.root, |node, key| node.children.get(key))?
-            .message
+    pub fn lookup(&self, keys: &[KeyCode]) -> Lookup {
+        match keys
+            .iter()
+            .try_fold(&self.root, |node, key| node.children.get(key))
+        {
+            None => Lookup::Unbound,
+            Some(Node {
+                message: Some(message),
+                ..
+            }) => Lookup::Command(*message),
+            Some(node) => Lookup::Prefix(node.help.clone()),
+        }
     }
 
     pub fn help(&self) -> &[HelpGroup] {

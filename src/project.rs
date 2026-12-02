@@ -110,6 +110,10 @@ impl Projects {
     pub fn list(&self) -> &[Project] {
         &self.projects
     }
+
+    pub fn list_mut(&mut self) -> &mut [Project] {
+        &mut self.projects
+    }
 }
 
 impl Project {
@@ -154,7 +158,7 @@ impl Project {
         }
     }
 
-    pub fn add_workspace(&mut self, name: &str) -> Result<()> {
+    pub fn create_workspace(&mut self, name: &str) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
             bail!(UserError(format!(
                 "invalid workspace name {name}: it must be a single directory name"
@@ -176,10 +180,10 @@ impl Project {
         Ok(())
     }
 
-    pub fn remove_workspace(&mut self, name: &str) -> Result<()> {
+    pub fn delete_workspace(&mut self, name: &str) -> Result<()> {
         if name == DEFAULT_WORKSPACE {
             bail!(UserError(
-                "the default workspace can't be removed".to_owned()
+                "the default workspace can't be deleted".to_owned()
             ));
         }
         let dir = self.workspace_path(name)?;
@@ -302,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn adds_and_removes_workspaces() {
+    fn creates_and_deletes_workspaces() {
         let root = TempDir::new().unwrap();
         let default = root.path().join("demo").join(DEFAULT_WORKSPACE);
         fs::create_dir_all(&default).unwrap();
@@ -326,19 +330,19 @@ mod tests {
         let project = projects.get_mut("demo").unwrap();
         let dir = project.path().join("brave-otter");
 
-        project.add_workspace("brave-otter").unwrap();
+        project.create_workspace("brave-otter").unwrap();
 
         assert_eq!(project.workspaces(), ["default", "brave-otter"]);
         assert!(jj::is_workspace(&dir));
         assert!(dir.join(".git").is_file(), "not colocated");
         assert_eq!(jj_workspaces(), "brave-otter\ndefault\n");
 
-        project.remove_workspace("brave-otter").unwrap();
+        project.delete_workspace("brave-otter").unwrap();
 
         assert_eq!(project.workspaces(), ["default"]);
         assert!(!dir.exists());
         assert_eq!(jj_workspaces(), "default\n");
-        assert!(project.remove_workspace(DEFAULT_WORKSPACE).is_err());
+        assert!(project.delete_workspace(DEFAULT_WORKSPACE).is_err());
     }
 
     #[test]

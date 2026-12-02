@@ -43,11 +43,11 @@ enum Command {
         /// Workspace to open
         workspace: String,
     },
-    /// Remove a workspace and close its session
-    Remove {
+    /// Delete a workspace and close its session
+    Delete {
         /// Project of the workspace
         project: String,
-        /// Workspace to remove
+        /// Workspace to delete
         workspace: String,
     },
     /// Clone a git repo as a new project, without starting its session
@@ -83,8 +83,8 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
             workspace.as_deref(),
         )?)?,
         Command::Open { project, workspace } => actions::open(projects.get(&project)?, &workspace)?,
-        Command::Remove { project, workspace } => {
-            actions::remove(&mut projects, &project, &workspace)?
+        Command::Delete { project, workspace } => {
+            actions::delete(projects.get_mut(&project)?, &workspace)?
         }
         Command::Clone { url, root, name } => print_json(&actions::clone(
             &mut projects,

@@ -9,7 +9,7 @@ use crate::{
     session,
 };
 use anyhow::{Context, Result};
-use command_tree::{CommandTree, HelpGroup};
+use command_tree::{CommandTree, HelpGroup, Lookup};
 use ratatui::{
     crossterm::event::{self, Event, KeyCode, KeyEventKind},
     widgets::ListState,
@@ -27,6 +27,7 @@ struct Model {
     home: PathBuf,
     cursor: ListState,
     commands: CommandTree,
+    pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
     popup: bool,
     quit: bool,
@@ -56,6 +57,7 @@ impl Model {
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
             commands: CommandTree::new(),
+            pending_keys: Vec::new(),
             panel: None,
             popup,
             quit: false,
@@ -66,7 +68,7 @@ impl Model {
 
     /// Keeps the cursor on the selected row, or else the current session's row, or else the first.
     fn load(&mut self) -> Result<()> {
-        let selected = self.selected().map(|row| self.row_id(row));
+        let selected = self.selected().and_then(|row| self.row_id(row));
         self.projects = Projects::discover(&self.roots)?;
         self.rows = self
             .projects
@@ -99,16 +101,18 @@ impl Model {
     }
 
     /// The project's name, or the workspace's id, which never collide.
-    fn row_id(&self, row: Row) -> String {
-        let project = self.project(row.project);
+    fn row_id(&self, row: Row) -> Option<String> {
+        let project = self.projects.list().get(row.project)?;
         match row.workspace {
-            None => project.name().to_owned(),
-            Some(w) => project.workspace_id(&project.workspaces()[w]),
+            None => Some(project.name().to_owned()),
+            Some(w) => Some(project.workspace_id(project.workspaces().get(w)?)),
         }
     }
 
     fn position(&self, id: &str) -> Option<usize> {
-        self.rows.iter().position(|row| self.row_id(*row) == id)
+        self.rows
+            .iter()
+            .position(|row| self.row_id(*row).as_deref() == Some(id))
     }
 
     fn after_action(&self) -> Message {
@@ -129,6 +133,7 @@ enum Message {
     ClosePanel,
     Refresh,
     Open,
+    Delete,
 }
 
 pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
@@ -154,7 +159,7 @@ const NAVIGATION_HELP: [(&str, &str); 5] = [
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
     ("?", "Show help"),
-    ("Esc", "Close panel"),
+    ("Esc", "Cancel or close panel"),
     ("q", "Quit"),
 ];
 
@@ -168,11 +173,27 @@ fn message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Char('?') => Some(Message::ShowHelp),
         KeyCode::Esc => Some(Message::ClosePanel),
         _ => {
-            let message = model.commands.message(&[key]);
-            if message.is_some() {
-                model.panel = None;
+            model.pending_keys.push(key);
+            match model.commands.lookup(&model.pending_keys) {
+                Lookup::Command(message) => {
+                    model.pending_keys.clear();
+                    model.panel = None;
+                    Some(message)
+                }
+                Lookup::Prefix(help) => {
+                    model.panel = Some(Panel::Help(help));
+                    None
+                }
+                Lookup::Unbound => {
+                    let keys: String = model
+                        .pending_keys
+                        .drain(..)
+                        .map(|key| key.to_string())
+                        .collect();
+                    model.panel = Some(Panel::Error(format!("Unbound key sequence '{keys}'.")));
+                    None
+                }
             }
-            message
         }
     }
 }
@@ -193,6 +214,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             None
         }
         Message::ShowHelp => {
+            model.pending_keys.clear();
             let navigation = HelpGroup {
                 title: "Navigation".to_owned(),
                 entries: NAVIGATION_HELP
@@ -206,6 +228,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             None
         }
         Message::ClosePanel => {
+            model.pending_keys.clear();
             model.panel = None;
             None
         }
@@ -223,6 +246,25 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 actions::open(project, workspace)?;
                 let id = project.workspace_id(workspace);
                 model.panel = Some(Panel::Output(format!("Switched to session '{id}'.")));
+                Some(model.after_action())
+            }
+            _ => None,
+        },
+        Message::Delete => match model.selected() {
+            Some(Row {
+                project: p,
+                workspace: Some(w),
+            }) => {
+                let project = &mut model.projects.list_mut()[p];
+                let workspace = project.workspaces()[w].clone();
+                actions::delete(project, &workspace)?;
+                let id = project.workspace_id(&workspace);
+                let project_row = model
+                    .rows
+                    .iter()
+                    .position(|row| row.project == p && row.workspace.is_none());
+                model.cursor.select(project_row);
+                model.panel = Some(Panel::Output(format!("Deleted workspace '{id}'.")));
                 Some(model.after_action())
             }
             _ => None,

@@ -69,7 +69,7 @@ pub fn create(
 ) -> Result<WorkspaceInfo> {
     let project = projects.get_mut(project)?;
     let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
-    project.add_workspace(&workspace)?;
+    project.create_workspace(&workspace)?;
     session::open(project, &workspace)?;
     WorkspaceInfo::new(project, &workspace, true)
 }
@@ -78,10 +78,9 @@ pub fn open(project: &Project, workspace: &str) -> Result<()> {
     session::open(project, workspace)
 }
 
-/// Kills the session last, so removing the session sesh runs in still completes.
-pub fn remove(projects: &mut Projects, project: &str, workspace: &str) -> Result<()> {
-    let project = projects.get_mut(project)?;
-    project.remove_workspace(workspace)?;
+/// Kills the session last, so deleting the workspace sesh runs in still completes.
+pub fn delete(project: &mut Project, workspace: &str) -> Result<()> {
+    project.delete_workspace(workspace)?;
     session::close(project, workspace)
 }
 

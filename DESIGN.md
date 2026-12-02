@@ -22,7 +22,7 @@ There are two levels of organization: projects, and the workspaces within each p
 - A **root** is a directory listed in the config, such as `~/projects`, `~/repos`, or `~/work`.
 - A **project** is a jj repo, colocated with git, whose default workspace lives at `<root>/<project>/default`. Project names must be unique across all roots; a duplicate is an error. Only jj repos are supported.
 - A **workspace** is a jj workspace at `<root>/<project>/<workspace>`, a sibling of `default`. Secondary workspaces are colocated git worktrees. The directory name and the jj workspace name are always the same.
-- A **session** is the tmux session for one workspace, named `<project>/<workspace>`. Each workspace has at most one session, and each session belongs to exactly one workspace. Its working directory is the workspace. sesh keeps sessions in sync with workspaces: it starts a session when it creates a workspace and kills it when it removes the workspace. A session only stops on its own, for example when the tmux server exits, and opening the workspace starts it again.
+- A **session** is the tmux session for one workspace, named `<project>/<workspace>`. Each workspace has at most one session, and each session belongs to exactly one workspace. Its working directory is the workspace. sesh keeps sessions in sync with workspaces: it starts a session when it creates a workspace and kills it when it deletes the workspace. A session only stops on its own, for example when the tmux server exits, and opening the workspace starts it again.
 
 Example:
 
@@ -36,13 +36,13 @@ Example:
     default/
 ```
 
-The `default` workspace holds the repo itself, so it cannot be removed.
+The `default` workspace holds the repo itself, so it cannot be deleted.
 
 ## Operations
 
 - **Create**: create a workspace at `trunk()`, or at a chosen revision, then open its session. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
 - **Open**: create the workspace's session from the layout if it is not running, then switch to it.
-- **Remove**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that removing the session you are in still completes. There are no safety checks for now.
+- **Delete**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that deleting the workspace you are in still completes. There are no safety checks for now.
 - **Clone**: clone a git repo as a colocated jj repo into `<root>/<project>/default`, without starting its session. The root must be one of the configured roots, named by its directory name. The project name defaults to the repo name in the URL.
 - **List**: show projects, workspaces, sessions, and agent status.
 
@@ -70,14 +70,14 @@ sesh tracks agent status (idle, working, blocked, done, error) through OSC 7501,
 
 ## Plan
 
-1. Config, project and workspace discovery, and the core CLI operations: list, create, open, remove, with session layouts.
+1. Config, project and workspace discovery, and the core CLI operations: list, create, open, delete, with session layouts.
 2. The TUI.
 3. Agent status tracking and initial prompts.
 4. Clone.
 
 ## Deferred
 
-- Safety checks before removing a workspace, such as unpushed changes.
+- Safety checks before deleting a workspace, such as unpushed changes.
 - Post-create hooks and copying untracked files, such as `.env`, into new workspaces.
 - Per-project layouts.
 - Disk usage per workspace.

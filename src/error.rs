@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// An error the user caused and can fix, such as removing the default workspace. The TUI shows
+/// An error the user caused and can fix, such as deleting the default workspace. The TUI shows
 /// these in its panel; any other error exits.
 #[derive(Debug)]
 pub struct UserError(pub String);
