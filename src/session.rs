@@ -2,25 +2,18 @@
 //! session is running.
 
 use crate::{command::run_captured, project::Project};
-use anyhow::{Context, Result};
-use std::{env, os::unix::process::CommandExt, path::Path, process::Command};
+use anyhow::{Context, Result, bail};
+use std::{env, path::Path, process::Command};
 
-/// Switches to the workspace's session, or attaches to it when outside tmux, starting it in the
-/// workspace's directory first if it isn't running.
+/// Switches to the workspace's session, starting it in the workspace's directory first if it isn't
+/// running.
 pub fn open(project: &Project, workspace: &str) -> Result<()> {
     let name = name(project, workspace);
     if !exists(&name)? {
         create(&name, &project.workspace_path(workspace)?)?;
     }
-    if inside_tmux() {
-        run_captured(Command::new("tmux").args(["switch-client", "-t", &target(&name)]))?;
-        Ok(())
-    } else {
-        let err = Command::new("tmux")
-            .args(["attach-session", "-t", &target(&name)])
-            .exec();
-        Err(err).context("failed to run tmux attach-session")
-    }
+    run_captured(Command::new("tmux").args(["switch-client", "-t", &target(&name)]))?;
+    Ok(())
 }
 
 /// Kills the workspace's session if it's running.
@@ -28,6 +21,14 @@ pub fn close(project: &Project, workspace: &str) -> Result<()> {
     let name = name(project, workspace);
     if exists(&name)? {
         run_captured(Command::new("tmux").args(["kill-session", "-t", &target(&name)]))?;
+    }
+    Ok(())
+}
+
+/// Fails unless sesh is running inside tmux, which every command requires.
+pub fn ensure_inside_tmux() -> Result<()> {
+    if env::var_os("TMUX").is_none() {
+        bail!("sesh must be run inside tmux");
     }
     Ok(())
 }
@@ -62,9 +63,4 @@ fn create(name: &str, dir: &Path) -> Result<()> {
             .arg(dir),
     )?;
     Ok(())
-}
-
-/// Whether this process is running inside a tmux session.
-fn inside_tmux() -> bool {
-    env::var_os("TMUX").is_some()
 }

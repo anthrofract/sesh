@@ -9,8 +9,9 @@ Inspiration: [majjit](https://github.com/anthrofract/majjit) for the TUI feel, [
 ## Principles
 
 - Every action is available from both the CLI and the TUI. Both are thin layers over a shared core.
+- CLI commands print their output as JSON only, so it can be used from scripts, agents, and Nushell (`from json`).
 - sesh shells out to `jj` and `tmux` instead of using libraries.
-- sesh targets tmux only. A later switch to [rex](https://www.superlogical.com/rex/docs/installation) is possible, but there is no multiplexer abstraction until then.
+- sesh targets tmux only, and always runs inside tmux; running it outside tmux is an error. A later switch to [rex](https://www.superlogical.com/rex/docs/installation) is possible, but there is no multiplexer abstraction until then.
 - sesh keeps no state of its own. It derives everything from the directory layout, jj, and tmux.
 - Start simple and add features incrementally.
 
@@ -40,11 +41,11 @@ The `default` workspace holds the repo itself, so it cannot be removed.
 ## Operations
 
 - **New workspace**: create a workspace at `trunk()`, or at a chosen revision, then open its session. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
-- **Open**: create the workspace's session from the layout if it is not running, then switch to it, or attach when outside tmux.
+- **Open**: create the workspace's session from the layout if it is not running, then switch to it.
 - **Close**: kill the session and keep the workspace.
 - **Remove**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that removing the session you are in still completes. There are no safety checks for now.
 - **Clone**: clone a git repo as a colocated jj repo into `<root>/<project>/default`.
-- **List**: show projects, workspaces, sessions, and agent status. The CLI can output this in a machine-readable form.
+- **List**: show projects, workspaces, sessions, and agent status.
 
 ## Configuration
 

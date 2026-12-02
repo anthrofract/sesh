@@ -1,4 +1,8 @@
+use crate::project::Project;
+use anyhow::Result;
 use clap::{Parser, Subcommand};
+use serde::Serialize;
+use std::path::PathBuf;
 
 /// Manage jj workspaces, tmux sessions, and coding agents
 #[derive(Debug, Parser)]
@@ -10,9 +14,9 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// List workspaces and whether their sessions are running
+    /// List workspaces
     Ls,
-    /// Create a workspace and open its session
+    /// Create a workspace, print it, and open its session
     New {
         /// Project to create the workspace in
         project: String,
@@ -52,4 +56,31 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
     },
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceOutput {
+    /// `<project>/<workspace>`, unique across all projects.
+    id: String,
+    root: PathBuf,
+    project: String,
+    workspace: String,
+    path: PathBuf,
+}
+
+impl WorkspaceOutput {
+    pub fn new(project: &Project, workspace: &str) -> Result<Self> {
+        Ok(Self {
+            id: format!("{}/{workspace}", project.name()),
+            root: project.root().to_owned(),
+            project: project.name().to_owned(),
+            workspace: workspace.to_owned(),
+            path: project.workspace_path(workspace)?,
+        })
+    }
+}
+
+pub fn print_json(value: &impl Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
 }

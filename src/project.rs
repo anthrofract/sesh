@@ -86,6 +86,10 @@ impl Project {
         &self.name
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn path(&self) -> PathBuf {
         self.root.join(&self.name)
     }
@@ -115,8 +119,12 @@ impl Project {
         }
     }
 
-    /// Creates a jj workspace at trunk.
+    /// Creates a jj workspace at trunk. The name must be a single directory name, so the workspace
+    /// can't be created outside the project's directory.
     pub fn add_workspace(&mut self, name: &str) -> Result<()> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            bail!("invalid workspace name {name}");
+        }
         if self.has_workspace(name) {
             bail!("project {} already has a workspace {name}", self.name);
         }
