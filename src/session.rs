@@ -5,7 +5,7 @@ use crate::{
     project::{Project, Projects},
 };
 use anyhow::{Context, Result, bail};
-use std::{collections::HashSet, env, path::Path, process::Command};
+use std::{collections::HashSet, env, os::unix::process::CommandExt, path::Path, process::Command};
 
 pub fn open(project: &Project, workspace: &str) -> Result<bool> {
     let name = name(project, workspace);
@@ -13,7 +13,11 @@ pub fn open(project: &Project, workspace: &str) -> Result<bool> {
     if started {
         create(&name, &project.workspace_path(workspace)?)?;
     }
-    run_captured(Command::new("tmux").args(["switch-client", "-t", &target(&name)]))?;
+    if inside_tmux() {
+        tmux(&["switch-client", "-t", &target(&name)])?;
+    } else {
+        attach(&name)?;
+    }
     Ok(started)
 }
 
@@ -21,14 +25,14 @@ pub fn close(project: &Project, workspace: &str) -> Result<bool> {
     let name = name(project, workspace);
     let running = exists(&name)?;
     if running {
-        run_captured(Command::new("tmux").args(["kill-session", "-t", &target(&name)]))?;
+        tmux(&["kill-session", "-t", &target(&name)])?;
     }
     Ok(running)
 }
 
-/// Closes the session sesh runs in last, so the others still close. Returns how many were running.
+/// Closes the session sesh runs in last, so the others still close.
 pub fn close_all(project: &Project) -> Result<usize> {
-    let output = run_captured(Command::new("tmux").args(["display-message", "-p", "#S"]))?;
+    let output = tmux(&["display-message", "-p", "#S"])?;
     let (current, others): (Vec<_>, Vec<_>) = project
         .workspaces()
         .iter()
@@ -43,8 +47,7 @@ pub fn close_all(project: &Project) -> Result<usize> {
 
 /// Ids of the workspaces whose session is running.
 pub fn running(projects: &Projects) -> Result<HashSet<String>> {
-    let output =
-        run_captured(Command::new("tmux").args(["list-sessions", "-F", "#{session_name}"]))?;
+    let output = tmux(&["list-sessions", "-F", "#{session_name}"])?;
     let sessions: HashSet<&str> = output.lines().collect();
     Ok(projects
         .list()
@@ -62,7 +65,7 @@ pub fn running(projects: &Projects) -> Result<HashSet<String>> {
 /// The id of the workspace whose session sesh runs in, or tmux's name for the session if it
 /// belongs to no workspace.
 pub fn current(projects: &Projects) -> Result<String> {
-    let output = run_captured(Command::new("tmux").args(["display-message", "-p", "#S"]))?;
+    let output = tmux(&["display-message", "-p", "#S"])?;
     let session = output.trim();
     let workspace = projects.list().iter().find_map(|project| {
         project
@@ -75,10 +78,26 @@ pub fn current(projects: &Projects) -> Result<String> {
 }
 
 pub fn ensure_inside_tmux() -> Result<()> {
-    if env::var_os("TMUX").is_none() {
+    if !inside_tmux() {
         bail!("sesh must be run inside tmux");
     }
     Ok(())
+}
+
+fn inside_tmux() -> bool {
+    env::var_os("TMUX").is_some()
+}
+
+fn tmux(args: &[&str]) -> Result<String> {
+    run_captured(Command::new("tmux").args(args))
+}
+
+/// Only returns if tmux fails, so detaching drops you back in the shell.
+fn attach(name: &str) -> Result<()> {
+    let err = Command::new("tmux")
+        .args(["attach-session", "-t", &target(name)])
+        .exec();
+    Err(err).context("failed to run tmux")
 }
 
 /// `<project>/<workspace>`, with `_` replacing `.`, `:` and `$`, which tmux can't target.
@@ -103,10 +122,7 @@ fn exists(name: &str) -> Result<bool> {
 }
 
 fn create(name: &str, dir: &Path) -> Result<()> {
-    run_captured(
-        Command::new("tmux")
-            .args(["new-session", "-d", "-s", name, "-c"])
-            .arg(dir),
-    )?;
+    let dir = dir.to_str().context("workspace path is not valid UTF-8")?;
+    tmux(&["new-session", "-d", "-s", name, "-c", dir])?;
     Ok(())
 }

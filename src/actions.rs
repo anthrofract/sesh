@@ -88,7 +88,6 @@ pub fn delete_session(project: &Project, workspace: &str) -> Result<bool> {
     session::close(project, workspace)
 }
 
-/// Returns how many sessions were running.
 pub fn delete_sessions(project: &Project) -> Result<usize> {
     session::close_all(project)
 }

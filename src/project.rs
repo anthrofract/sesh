@@ -108,7 +108,7 @@ impl Projects {
             .with_context(|| format!("no project named {name}"))
     }
 
-    /// Deletes the project's whole directory, including every workspace, and returns the project.
+    /// Deletes the project's whole directory, not just its workspaces.
     pub fn delete_project(&mut self, name: &str) -> Result<Project> {
         let index = self
             .projects

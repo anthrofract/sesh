@@ -205,7 +205,6 @@ impl Model {
             .collect()
     }
 
-    /// Each group keeps discovery order.
     fn groups(&self) -> [(Group, Vec<&Project>); 2] {
         let (active, inactive): (Vec<_>, Vec<_>) = self
             .projects
@@ -257,19 +256,14 @@ enum Message {
     Open,
     New,
     NewNamed,
-    Clone {
-        named: bool,
-    },
+    Clone { named: bool },
     SubmitInput,
     Delete,
     DeleteSession,
     Click(Position),
     RightClick(Position),
     ToggleFold,
-    /// Picks a workspace to select, then opens it if `open`.
-    Find {
-        open: bool,
-    },
+    Find { open: bool },
 }
 
 pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {

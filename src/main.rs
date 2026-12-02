@@ -10,7 +10,7 @@ mod tui;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use config::Config;
-use project::Projects;
+use project::{DEFAULT_WORKSPACE, Projects};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -36,12 +36,12 @@ enum Command {
         /// Name of the new workspace; randomly generated when omitted
         workspace: Option<String>,
     },
-    /// Open a workspace's session, creating it if it isn't running
+    /// Open a workspace's session, creating it if it isn't running. Outside tmux, attach to it
     Open {
         /// Project of the workspace
         project: String,
-        /// Workspace to open
-        workspace: String,
+        /// Workspace to open; the default workspace when omitted
+        workspace: Option<String>,
     },
     /// Delete a workspace and close its session
     Delete {
@@ -65,7 +65,9 @@ enum Command {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    session::ensure_inside_tmux()?;
+    if !matches!(cli.command, Some(Command::Open { .. })) {
+        session::ensure_inside_tmux()?;
+    }
     let config = Config::load()?;
     match cli.command {
         None => tui::run(config.roots, cli.popup),
@@ -82,7 +84,8 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
             workspace.as_deref(),
         )?)?,
         Command::Open { project, workspace } => {
-            actions::open(projects.get(&project)?, &workspace)?;
+            let workspace = workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE);
+            actions::open(projects.get(&project)?, workspace)?;
         }
         Command::Delete { project, workspace } => {
             actions::delete_workspace(projects.get_mut(&project)?, &workspace)?;
