@@ -198,7 +198,15 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
         .map(|row| {
             let project = model.project(row);
             match &row.workspace {
-                None => Line::from(tilde(&project.path(), &model.home).dark_gray()),
+                None => {
+                    let arrow = if model.folded.contains(&row.project) {
+                        "▸"
+                    } else {
+                        "▾"
+                    };
+                    let path = tilde(&project.path(), &model.home);
+                    Line::from(vec![arrow.dark_gray(), " ".into(), path.dark_gray()])
+                }
                 Some(workspace) => {
                     let id = project.workspace_id(workspace);
                     let running = if model.running.contains(&id) {

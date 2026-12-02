@@ -30,6 +30,7 @@ struct Model {
     projects: Projects,
     running: HashSet<String>,
     rows: Vec<Row>,
+    folded: HashSet<String>,
     session: String,
     home: PathBuf,
     cursor: ListState,
@@ -107,6 +108,7 @@ impl Model {
             projects: Projects::default(),
             running: HashSet::new(),
             rows: Vec::new(),
+            folded: HashSet::new(),
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
@@ -122,30 +124,46 @@ impl Model {
         Ok(model)
     }
 
-    /// Selects `select_after_load`, or else keeps the selected row, or else the current session's
-    /// row, or else the first.
     fn load(&mut self) -> Result<()> {
         let selected = self
             .select_after_load
             .take()
             .or_else(|| self.selected().cloned());
         self.projects = Projects::discover(&self.roots)?;
+        self.running = session::running(&self.projects)?;
+        self.session = session::current(&self.projects)?;
+        self.build_rows(selected);
+        Ok(())
+    }
+
+    /// Selects `selected`, unfolding its project if it's a workspace, or else the current session's
+    /// row, or else the first.
+    fn build_rows(&mut self, selected: Option<Row>) {
+        if let Some(Row {
+            project,
+            workspace: Some(_),
+        }) = &selected
+        {
+            self.folded.remove(project);
+        }
         self.rows = self
             .projects
             .list()
             .iter()
             .flat_map(|project| {
-                let workspaces = project.workspaces().iter().cloned().map(Some);
+                let workspaces = if self.folded.contains(project.name()) {
+                    &[]
+                } else {
+                    project.workspaces()
+                };
                 iter::once(None)
-                    .chain(workspaces)
+                    .chain(workspaces.iter().cloned().map(Some))
                     .map(move |workspace| Row {
                         project: project.name().to_owned(),
                         workspace,
                     })
             })
             .collect();
-        self.running = session::running(&self.projects)?;
-        self.session = session::current(&self.projects)?;
         let index = selected
             .and_then(|selected| self.rows.iter().position(|row| *row == selected))
             .or_else(|| {
@@ -157,7 +175,6 @@ impl Model {
             })
             .unwrap_or(0);
         self.cursor.select(Some(index));
-        Ok(())
     }
 
     fn project(&self, row: &Row) -> &Project {
@@ -194,6 +211,8 @@ enum Message {
     SubmitInput,
     Delete,
     Click(Position),
+    RightClick(Position),
+    ToggleFold,
 }
 
 pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
@@ -204,11 +223,15 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
         let mut next = match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => message(&mut model, key),
             Event::Mouse(MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
+                kind: MouseEventKind::Down(button),
                 column,
                 row,
                 ..
-            }) => Some(Message::Click(Position::new(column, row))),
+            }) => match button {
+                MouseButton::Left => Some(Message::Click(Position::new(column, row))),
+                MouseButton::Right => Some(Message::RightClick(Position::new(column, row))),
+                MouseButton::Middle => None,
+            },
             _ => None,
         };
         while let Some(message) = next {
@@ -224,9 +247,10 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
     Ok(())
 }
 
-const NAVIGATION_HELP: [(&str, &str); 5] = [
+const NAVIGATION_HELP: [(&str, &str); 6] = [
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
+    ("Tab", "Toggle fold"),
     ("?", "Show help"),
     ("Esc", "Cancel"),
     ("q", "Quit"),
@@ -265,6 +289,7 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Char('q') => Some(Message::Quit),
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
+        KeyCode::Tab => Some(Message::ToggleFold),
         KeyCode::Char('?') => Some(Message::ShowHelp),
         KeyCode::Esc => Some(Message::ClosePanel),
         _ => {
@@ -308,12 +333,32 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.cursor.select_previous();
             None
         }
-        Message::Click(position) => {
-            if model.list_area.contains(position) {
-                let index = model.cursor.offset() + usize::from(position.y - model.list_area.y);
-                if index < model.rows.len() {
+        Message::Click(position) | Message::RightClick(position) => {
+            let index = model
+                .list_area
+                .contains(position)
+                .then(|| model.cursor.offset() + usize::from(position.y - model.list_area.y))
+                .filter(|index| *index < model.rows.len());
+            match index {
+                Some(index) => {
                     model.cursor.select(Some(index));
+                    matches!(message, Message::RightClick(_)).then_some(Message::ToggleFold)
                 }
+                None => None,
+            }
+        }
+        Message::ToggleFold => {
+            if let Some(row) = model.selected().cloned() {
+                let fold = row.workspace.is_some() || !model.folded.contains(&row.project);
+                if fold {
+                    model.folded.insert(row.project.clone());
+                } else {
+                    model.folded.remove(&row.project);
+                }
+                model.build_rows(Some(Row {
+                    project: row.project,
+                    workspace: None,
+                }));
             }
             None
         }
