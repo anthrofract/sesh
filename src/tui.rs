@@ -310,7 +310,7 @@ const NAVIGATION_HELP: [(&str, &str); 7] = [
     ("Tab", "Toggle fold"),
     ("/", "Find workspace"),
     ("?", "Show help"),
-    ("Esc", "Cancel"),
+    ("Esc", "Cancel, or quit"),
     ("q", "Quit"),
 ];
 
@@ -350,6 +350,7 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Tab => Some(Message::ToggleFold),
         KeyCode::Char('/') => Some(Message::Find { open: false }),
         KeyCode::Char('?') => Some(Message::ShowHelp),
+        KeyCode::Esc if model.panel.is_none() => Some(Message::Quit),
         KeyCode::Esc => Some(Message::ClosePanel),
         _ => {
             model.pending_keys.push(key);
