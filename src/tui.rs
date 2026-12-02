@@ -1,4 +1,5 @@
 mod command_tree;
+mod picker;
 mod terminal;
 mod view;
 
@@ -10,6 +11,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use command_tree::{CommandTree, HelpGroup, Lookup};
+use picker::{Candidate, Picker};
 use ratatui::{
     crossterm::event::{
         self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
@@ -50,6 +52,7 @@ enum Panel {
 struct Input {
     prompt: String,
     textarea: TextArea<'static>,
+    picker: Option<Picker>,
     action: InputAction,
 }
 
@@ -64,7 +67,24 @@ impl Input {
         Self {
             prompt,
             textarea,
+            picker: None,
             action,
+        }
+    }
+
+    #[expect(dead_code, reason = "the TUI's clone command will use it")]
+    fn picker(prompt: String, candidates: Vec<Candidate>, action: InputAction) -> Self {
+        Self {
+            picker: Some(Picker::new(candidates)),
+            ..Self::new(prompt, action)
+        }
+    }
+
+    /// The selected candidate's value with a picker, otherwise the typed text. `None` if empty.
+    fn value(&self) -> Option<String> {
+        match &self.picker {
+            Some(picker) => picker.selected_value().map(str::to_owned),
+            None => Some(self.textarea.lines()[0].trim().to_owned()).filter(|v| !v.is_empty()),
         }
     }
 }
@@ -207,14 +227,25 @@ const NAVIGATION_HELP: [(&str, &str); 5] = [
     ("q", "Quit"),
 ];
 
-/// While an input is open, every key goes to it except `Enter` and `Esc`.
+/// While an input is open, every key goes to it except `Enter`, `Esc`, and the picker's keys.
 fn message(model: &mut Model, key: KeyEvent) -> Option<Message> {
     match &mut model.panel {
-        Some(Panel::Input(input)) => match key.code {
-            KeyCode::Enter => Some(Message::SubmitInput),
-            KeyCode::Esc => Some(Message::ClosePanel),
-            _ => {
+        Some(Panel::Input(input)) => match (key.code, &mut input.picker) {
+            (KeyCode::Enter, _) => Some(Message::SubmitInput),
+            (KeyCode::Esc, _) => Some(Message::ClosePanel),
+            (KeyCode::Up | KeyCode::Tab, Some(picker)) => {
+                picker.select_previous();
+                None
+            }
+            (KeyCode::Down | KeyCode::BackTab, Some(picker)) => {
+                picker.select_next();
+                None
+            }
+            (_, picker) => {
                 input.textarea.input(key);
+                if let Some(picker) = picker {
+                    picker.filter(&input.textarea.lines()[0]);
+                }
                 None
             }
         },
@@ -336,15 +367,12 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             None
         }
         Message::SubmitInput => match model.panel.take() {
-            Some(Panel::Input(input)) => {
-                let value = input.textarea.lines()[0].trim().to_owned();
-                match input.action {
-                    _ if value.is_empty() => None,
-                    InputAction::CreateWorkspace { project } => {
-                        create_workspace(model, project, Some(&value))?
-                    }
+            Some(Panel::Input(input)) => match (input.value(), input.action) {
+                (None, _) => None,
+                (Some(value), InputAction::CreateWorkspace { project }) => {
+                    create_workspace(model, project, Some(&value))?
                 }
-            }
+            },
             _ => None,
         },
         Message::Delete => match model.selected().cloned() {

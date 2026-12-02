@@ -1,4 +1,4 @@
-use super::{Input, Model, Panel, command_tree::HelpGroup};
+use super::{Input, Model, Panel, command_tree::HelpGroup, picker::Picker};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -9,6 +9,7 @@ use ratatui::{
 use std::{iter, path::Path};
 
 const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
+const FUZZY_HIGHLIGHT_COLOR: Color = Color::Rgb(0xC9, 0x8E, 0x56);
 const HELP_COLUMN_GAP: usize = 4;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
@@ -17,9 +18,14 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
             .block(panel_block())
             .wrap(Wrap { trim: false })
     });
+    let picker_rows = match &model.panel {
+        Some(Panel::Input(input)) => picker_rows(input, frame.area().height),
+        _ => 0,
+    };
     // A blank line below the panel's content and top border.
     let panel_height = match (&model.panel, &paragraph) {
-        (Some(Panel::Input(_)), _) => 3,
+        // The input line, plus the candidates and a divider when there are any.
+        (Some(Panel::Input(_)), _) => 3 + picker_rows + u16::from(picker_rows > 0),
         (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
         _ => 0,
     };
@@ -38,7 +44,7 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
         frame.render_widget(paragraph, panel_area);
     }
     if let Some(Panel::Input(input)) = &model.panel {
-        render_input(input, frame, panel_area);
+        render_input(input, picker_rows, frame, panel_area);
     }
 }
 
@@ -56,14 +62,27 @@ fn panel_text(panel: &Panel) -> Option<Text<'static>> {
     }
 }
 
-/// The prompt in bold blue, followed by the text field.
-fn render_input(input: &Input, frame: &mut Frame, area: Rect) {
+/// Candidates shown above the input line, keeping the whole panel within half the screen.
+fn picker_rows(input: &Input, screen_height: u16) -> u16 {
+    input.picker.as_ref().map_or(0, |picker| {
+        (picker.matches.len() as u16).min((screen_height / 2).saturating_sub(4))
+    })
+}
+
+/// The picker's candidates and a divider, if any, then the prompt in bold blue and the text field.
+fn render_input(input: &Input, picker_rows: u16, frame: &mut Frame, area: Rect) {
     let block = panel_block();
-    let line = Rect {
-        height: 1,
-        ..block.inner(area)
-    };
+    let [candidates_area, divider_area, line] = Layout::vertical([
+        Constraint::Length(picker_rows),
+        Constraint::Length(u16::from(picker_rows > 0)),
+        Constraint::Length(1),
+    ])
+    .areas(block.inner(area));
     frame.render_widget(block, area);
+    if let Some(picker) = &input.picker {
+        render_candidates(picker, frame, candidates_area);
+        frame.render_widget(panel_block(), divider_area);
+    }
     let prompt = Line::from(format!(" {}: ", input.prompt)).blue().bold();
     let [prompt_area, text_area] = Layout::horizontal([
         Constraint::Length(prompt.width() as u16),
@@ -72,6 +91,44 @@ fn render_input(input: &Input, frame: &mut Frame, area: Rect) {
     .areas(line);
     frame.render_widget(prompt, prompt_area);
     frame.render_widget(&input.textarea, text_area);
+}
+
+/// The window of matches containing the selected one, with matched characters highlighted.
+fn render_candidates(picker: &Picker, frame: &mut Frame, area: Rect) {
+    let rows = usize::from(area.height);
+    let start = picker
+        .selected
+        .min(picker.matches.len().saturating_sub(rows));
+    let visible = picker.matches.iter().enumerate().skip(start).take(rows);
+    for (y, (index, m)) in (area.y..).zip(visible) {
+        let selected = index == picker.selected;
+        let style = if selected {
+            Style::new().bg(SELECTION_COLOR)
+        } else {
+            Style::new()
+        };
+        let highlight = style.fg(FUZZY_HIGHLIGHT_COLOR).bold();
+        let indicator = if selected {
+            Span::styled(" > ", highlight)
+        } else {
+            Span::raw("   ")
+        };
+        let text = picker.display(m).chars().enumerate().map(|(i, c)| {
+            let style = if m.positions.contains(&i) {
+                highlight
+            } else {
+                style
+            };
+            Span::styled(c.to_string(), style)
+        });
+        let row = Rect {
+            y,
+            height: 1,
+            ..area
+        };
+        let line = Line::from_iter(iter::once(indicator).chain(text));
+        frame.render_widget(Paragraph::new(line).style(style), row);
+    }
 }
 
 fn indented(text: &str) -> Vec<Line<'static>> {

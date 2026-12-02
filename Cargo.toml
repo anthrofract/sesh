@@ -8,6 +8,7 @@ rust-version = "1.95"
 anyhow = "1.0.105"
 bip39 = { version = "3.0.0", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
+fuzzy-matcher = "0.3.7"
 rand = "0.10.4"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 ratatui-textarea = "0.9.5"
