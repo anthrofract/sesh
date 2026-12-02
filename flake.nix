@@ -1,7 +1,7 @@
 {
   description = "Sesh: A TUI to manage jj workspaces, tmux sessions, and coding agents";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
     { self, nixpkgs }:
@@ -22,6 +22,11 @@
           version = "0.1.0";
           src = self;
           cargoLock.lockFile = ./Cargo.lock;
+          nativeCheckInputs = [
+            pkgs.git
+            pkgs.jujutsu
+            pkgs.writableTmpDirAsHomeHook
+          ];
         };
     in
     {
