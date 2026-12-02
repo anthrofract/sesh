@@ -36,6 +36,12 @@ impl CommandTree {
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
         tree.bind(
             "Commands",
+            "Find and open",
+            &[KeyCode::Char('o')],
+            Some(Message::Find { open: true }),
+        );
+        tree.bind(
+            "Commands",
             "Refresh",
             &[KeyCode::Backspace],
             Some(Message::Refresh),

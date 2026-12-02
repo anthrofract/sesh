@@ -64,7 +64,7 @@ enum InputAction {
     CloneName { url: String, root: String },
     DeleteProject { project: String },
     DeleteSessions { project: String },
-    Find,
+    Find { open: bool },
 }
 
 impl Input {
@@ -220,14 +220,19 @@ enum Message {
     Open,
     New,
     NewNamed,
-    Clone { named: bool },
+    Clone {
+        named: bool,
+    },
     SubmitInput,
     Delete,
     DeleteSession,
     Click(Position),
     RightClick(Position),
     ToggleFold,
-    Find,
+    /// Picks a workspace to select, then opens it if `open`.
+    Find {
+        open: bool,
+    },
 }
 
 pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
@@ -306,7 +311,7 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
         KeyCode::Tab => Some(Message::ToggleFold),
-        KeyCode::Char('/') => Some(Message::Find),
+        KeyCode::Char('/') => Some(Message::Find { open: false }),
         KeyCode::Char('?') => Some(Message::ShowHelp),
         KeyCode::Esc => Some(Message::ClosePanel),
         _ => {
@@ -398,7 +403,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.panel = None;
             None
         }
-        Message::Find => {
+        Message::Find { open } => {
             model.pending_keys.clear();
             let candidates = model
                 .sorted_projects()
@@ -413,7 +418,12 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                     })
                 })
                 .collect();
-            let input = Input::picker("Find workspace".to_owned(), candidates, InputAction::Find);
+            let prompt = if open {
+                "Open workspace"
+            } else {
+                "Find workspace"
+            };
+            let input = Input::picker(prompt.to_owned(), candidates, InputAction::Find { open });
             model.panel = Some(Panel::Input(Box::new(input)));
             None
         }
@@ -488,7 +498,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 (Some(name), InputAction::CloneName { url, root }) => {
                     clone_project(model, &root, &url, Some(&name))?
                 }
-                (Some(id), InputAction::Find) => {
+                (Some(id), InputAction::Find { open }) => {
                     let row = model.projects.list().iter().find_map(|project| {
                         project
                             .workspaces()
@@ -500,7 +510,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                             })
                     });
                     model.build_rows(row);
-                    None
+                    open.then_some(Message::Open)
                 }
                 (Some(answer), InputAction::DeleteProject { project }) => {
                     if confirmed(&answer) {
