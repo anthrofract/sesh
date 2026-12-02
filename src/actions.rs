@@ -10,12 +10,13 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize)]
 pub struct WorkspaceInfo {
-    id: String,
-    root: PathBuf,
-    project: String,
-    workspace: String,
-    path: PathBuf,
-    running: bool,
+    pub id: String,
+    pub root: PathBuf,
+    pub project: String,
+    pub project_path: PathBuf,
+    pub workspace: String,
+    pub path: PathBuf,
+    pub running: bool,
 }
 
 impl WorkspaceInfo {
@@ -24,6 +25,7 @@ impl WorkspaceInfo {
             id: format!("{}/{workspace}", project.name()),
             root: project.root().to_owned(),
             project: project.name().to_owned(),
+            project_path: project.path(),
             workspace: workspace.to_owned(),
             path: project.workspace_path(workspace)?,
             running: session::is_running(project, workspace)?,

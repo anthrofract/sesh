@@ -4,6 +4,7 @@ mod config;
 mod jj;
 mod project;
 mod session;
+mod tui;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -11,12 +12,12 @@ use config::Config;
 use project::Projects;
 use serde::Serialize;
 
-/// Manage jj workspaces, tmux sessions, and coding agents
+/// Runs sesh
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -63,17 +64,20 @@ fn main() -> Result<()> {
     let config = Config::load()?;
     let mut projects = Projects::discover(&config.roots)?;
     match cli.command {
-        Command::Ls => print_json(&actions::list(&projects)?)?,
-        Command::Create { project, workspace } => print_json(&actions::create(
+        None => tui::run(&projects)?,
+        Some(Command::Ls) => print_json(&actions::list(&projects)?)?,
+        Some(Command::Create { project, workspace }) => print_json(&actions::create(
             &mut projects,
             &project,
             workspace.as_deref(),
         )?)?,
-        Command::Open { project, workspace } => actions::open(&projects, &project, &workspace)?,
-        Command::Remove { project, workspace } => {
+        Some(Command::Open { project, workspace }) => {
+            actions::open(&projects, &project, &workspace)?
+        }
+        Some(Command::Remove { project, workspace }) => {
             actions::remove(&mut projects, &project, &workspace)?
         }
-        Command::Clone { url, root, name } => print_json(&actions::clone(
+        Some(Command::Clone { url, root, name }) => print_json(&actions::clone(
             &mut projects,
             &root,
             &url,
