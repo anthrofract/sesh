@@ -18,11 +18,13 @@ use serde::Serialize;
 #[command(version)]
 struct Cli {
     #[command(subcommand)]
-    command: Option<Command>,
+    command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Run the TUI
+    Tui,
     /// List workspaces
     Ls,
     /// Make a new workspace and print it
@@ -61,37 +63,39 @@ enum Command {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if !matches!(cli.command, Some(Command::Open { .. })) {
+    if !matches!(cli.command, Command::Open { .. }) {
         session::ensure_inside_tmux()?;
     }
     let config = Config::load()?;
     match cli.command {
-        None => tui::run(config),
-        Some(command) => run_command(command, &config),
-    }
-}
-
-fn run_command(command: Command, config: &Config) -> Result<()> {
-    let mut projects = Projects::discover(&config.roots)?;
-    match command {
-        Command::Ls => print_json(&actions::list(&projects)?)?,
-        Command::New { project, workspace } => print_json(&actions::new_workspace(
-            projects.get_mut(&project)?,
-            workspace.as_deref(),
-        )?)?,
+        Command::Tui => tui::run(config)?,
+        Command::Ls => {
+            let projects = Projects::discover(&config.roots)?;
+            print_json(&actions::list(&projects)?)?;
+        }
+        Command::New { project, workspace } => {
+            let mut projects = Projects::discover(&config.roots)?;
+            let project = projects.get_mut(&project)?;
+            print_json(&actions::new_workspace(project, workspace.as_deref())?)?;
+        }
         Command::Open { project, workspace } => {
+            let projects = Projects::discover(&config.roots)?;
             let workspace = workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE);
             actions::open(projects.get(&project)?, workspace, &config.windows)?;
         }
         Command::Delete { project, workspace } => {
+            let mut projects = Projects::discover(&config.roots)?;
             actions::delete_workspace(projects.get_mut(&project)?, &workspace)?;
         }
-        Command::Clone { url, root, name } => print_json(&actions::clone(
-            &mut projects,
-            &root,
-            &url,
-            name.as_deref(),
-        )?)?,
+        Command::Clone { url, root, name } => {
+            let mut projects = Projects::discover(&config.roots)?;
+            print_json(&actions::clone(
+                &mut projects,
+                &root,
+                &url,
+                name.as_deref(),
+            )?)?;
+        }
     }
     Ok(())
 }
