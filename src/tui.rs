@@ -8,7 +8,7 @@ use crate::{
     session,
 };
 use anyhow::{Context, Result};
-use command_tree::CommandTree;
+use command_tree::{CommandTree, HelpGroup};
 use ratatui::{
     crossterm::event::{self, Event, KeyCode, KeyEventKind},
     widgets::ListState,
@@ -22,6 +22,12 @@ struct Model {
     session: String,
     home: PathBuf,
     list: ListState,
+    commands: CommandTree,
+    panel: Option<Panel>,
+}
+
+enum Panel {
+    Help(Vec<HelpGroup>),
 }
 
 enum Row {
@@ -49,6 +55,8 @@ impl Model {
             session,
             home: env::home_dir().context("could not determine the home directory")?,
             list: ListState::default().with_selected(Some(current)),
+            commands: CommandTree::new(),
+            panel: None,
         })
     }
 }
@@ -75,10 +83,11 @@ enum Message {
     Quit,
     MoveDown,
     MoveUp,
+    ShowHelp,
+    ClosePanel,
     Open,
 }
 
-/// Why the UI stopped.
 enum Exit {
     Quit,
     Open { project: String, workspace: String },
@@ -93,12 +102,11 @@ pub fn run(projects: &Projects) -> Result<()> {
 }
 
 fn tui_loop(model: &mut Model) -> Result<Exit> {
-    let commands = CommandTree::new();
     let mut terminal = Terminal::new()?;
     loop {
         terminal.draw(|frame| view(model, frame))?;
         if let Some(exit) = read_key()?
-            .and_then(|key| message(&commands, key))
+            .and_then(|key| message(&model.commands, key))
             .and_then(|m| update(model, m))
         {
             break Ok(exit);
@@ -106,12 +114,22 @@ fn tui_loop(model: &mut Model) -> Result<Exit> {
     }
 }
 
+const NAVIGATION_HELP: [(&str, &str); 5] = [
+    ("j/↓", "Move down"),
+    ("k/↑", "Move up"),
+    ("?", "Show help"),
+    ("Esc", "Close panel"),
+    ("q", "Quit"),
+];
+
 /// Navigation keys are handled before the command tree, so they always work.
 fn message(commands: &CommandTree, key: KeyCode) -> Option<Message> {
     match key {
         KeyCode::Char('q') => Some(Message::Quit),
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
+        KeyCode::Char('?') => Some(Message::ShowHelp),
+        KeyCode::Esc => Some(Message::ClosePanel),
         _ => commands.message(&[key]),
     }
 }
@@ -125,6 +143,23 @@ fn update(model: &mut Model, message: Message) -> Option<Exit> {
         }
         Message::MoveUp => {
             model.list.select_previous();
+            None
+        }
+        Message::ShowHelp => {
+            let navigation = HelpGroup {
+                title: "Navigation".to_owned(),
+                entries: NAVIGATION_HELP
+                    .iter()
+                    .map(|(key, description)| ((*key).to_owned(), (*description).to_owned()))
+                    .collect(),
+            };
+            let mut groups = model.commands.help().to_vec();
+            groups.push(navigation);
+            model.panel = Some(Panel::Help(groups));
+            None
+        }
+        Message::ClosePanel => {
+            model.panel = None;
             None
         }
         Message::Open => match model
