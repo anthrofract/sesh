@@ -8,12 +8,12 @@ use std::{
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Directories containing projects, as absolute paths.
+    /// Absolute, with `~` expanded.
     pub roots: Vec<PathBuf>,
 }
 
 impl Config {
-    /// Loads the config file, or the defaults when it doesn't exist.
+    /// Returns the defaults when the file doesn't exist.
     pub fn load() -> Result<Self> {
         let home = env::home_dir().context("could not determine the home directory")?;
         let path = config_dir(&home).join("sesh").join("config.toml");

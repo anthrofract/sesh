@@ -1,4 +1,4 @@
-mod cli;
+mod actions;
 mod command;
 mod config;
 mod jj;
@@ -6,10 +6,57 @@ mod project;
 mod session;
 
 use anyhow::Result;
-use clap::Parser;
-use cli::{Cli, Command, WorkspaceOutput};
+use clap::{Parser, Subcommand};
 use config::Config;
 use project::Projects;
+use serde::Serialize;
+
+/// Manage jj workspaces, tmux sessions, and coding agents
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// List workspaces
+    Ls,
+    /// Create a workspace, print it, and open its session
+    Create {
+        /// Project to create the workspace in
+        project: String,
+        /// Name of the new workspace; randomly generated when omitted
+        workspace: Option<String>,
+    },
+    /// Open a workspace's session, creating it if it isn't running
+    Open {
+        /// Project of the workspace
+        project: String,
+        /// Workspace to open
+        workspace: String,
+    },
+    /// Remove a workspace and close its session
+    Remove {
+        /// Project of the workspace
+        project: String,
+        /// Workspace to remove
+        workspace: String,
+    },
+    /// Clone a git repo as a new project
+    Clone {
+        /// URL of the git repo
+        url: String,
+        /// Root to clone into, as a path or a root's directory name; defaults to
+        /// the first configured root
+        #[arg(long)]
+        root: Option<String>,
+        /// Project name; defaults to the repo name from the URL
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -17,36 +64,22 @@ fn main() -> Result<()> {
     let config = Config::load()?;
     let mut projects = Projects::discover(&config.roots)?;
     match cli.command {
-        Command::Ls => {
-            let workspaces = projects
-                .iter()
-                .flat_map(|project| {
-                    project
-                        .workspaces()
-                        .map(|workspace| WorkspaceOutput::new(project, workspace))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            cli::print_json(&workspaces)?;
-        }
-        Command::New { project, workspace } => {
-            let project = projects.get_mut(&project)?;
-            let workspace = workspace.unwrap_or_else(|| project.unused_workspace_name());
-            project.add_workspace(&workspace)?;
-            session::open(project, &workspace)?;
-            cli::print_json(&WorkspaceOutput::new(project, &workspace)?)?;
-        }
-        Command::Open { project, workspace } => {
-            session::open(projects.get(&project)?, &workspace)?;
-        }
-        Command::Close { project, workspace } => {
-            session::close(projects.get(&project)?, &workspace)?;
-        }
-        Command::Rm { project, workspace } => {
-            let project = projects.get_mut(&project)?;
-            project.remove_workspace(&workspace)?;
-            session::close(project, &workspace)?;
+        Command::Ls => print_json(&actions::list(&projects)?)?,
+        Command::Create { project, workspace } => print_json(&actions::create(
+            &mut projects,
+            &project,
+            workspace.as_deref(),
+        )?)?,
+        Command::Open { project, workspace } => actions::open(&projects, &project, &workspace)?,
+        Command::Remove { project, workspace } => {
+            actions::remove(&mut projects, &project, &workspace)?
         }
         Command::Clone { .. } => todo!(),
     }
+    Ok(())
+}
+
+fn print_json(value: &impl Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }

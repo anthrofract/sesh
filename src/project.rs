@@ -6,25 +6,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Name of the workspace that holds the project's repo.
 pub const DEFAULT_WORKSPACE: &str = "default";
 
-/// All projects found in the configured roots, sorted by name. Names are unique.
+/// Sorted by name. Names are unique.
 #[derive(Debug)]
 pub struct Projects(Vec<Project>);
 
-/// A jj repo at `<root>/<name>`, whose workspaces are its subdirectories.
+/// A jj repo at `<root>/<name>`, with one workspace per subdirectory.
 #[derive(Debug)]
 pub struct Project {
     root: PathBuf,
     name: String,
-    /// Sorted by name, with the default workspace first. Always contains the default workspace.
+    /// Sorted, with `default` first.
     workspaces: Vec<String>,
 }
 
 impl Projects {
-    /// Finds the projects in `roots`: directories containing a `default` jj workspace. Roots
-    /// that don't exist are skipped, and a project name found in more than one root is an error.
+    /// Missing roots are skipped, and a project name in more than one root is an error.
     pub fn discover(roots: &[PathBuf]) -> Result<Self> {
         let roots = roots
             .iter()
@@ -105,8 +103,7 @@ impl Project {
         Ok(self.path().join(name))
     }
 
-    /// A random workspace name of two BIP39 English words, such as `brave-oven`, that the project
-    /// doesn't use yet.
+    /// Two random BIP39 words, such as `brave-oven`, not used by another workspace.
     pub fn unused_workspace_name(&self) -> String {
         let words = bip39::Language::English.word_list();
         let mut rng = rand::rng();
@@ -119,8 +116,7 @@ impl Project {
         }
     }
 
-    /// Creates a jj workspace at trunk. The name must be a single directory name, so the workspace
-    /// can't be created outside the project's directory.
+    /// The name must be a single directory name, so the workspace stays inside the project.
     pub fn add_workspace(&mut self, name: &str) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
             bail!("invalid workspace name {name}");
@@ -138,7 +134,7 @@ impl Project {
         Ok(())
     }
 
-    /// Forgets the jj workspace and deletes its directory. The default workspace can't be removed.
+    /// Also deletes the workspace's directory.
     pub fn remove_workspace(&mut self, name: &str) -> Result<()> {
         if name == DEFAULT_WORKSPACE {
             bail!("the default workspace can't be removed");
@@ -159,7 +155,6 @@ impl Project {
     }
 }
 
-/// The workspace names in a project's directory, sorted with the default workspace first.
 fn discover_workspaces(dir: &Path) -> Result<Vec<String>> {
     let mut workspaces = Vec::new();
     for path in entries(dir)? {
@@ -171,7 +166,7 @@ fn discover_workspaces(dir: &Path) -> Result<Vec<String>> {
     Ok(workspaces)
 }
 
-/// Sorts workspace names by name, with the default workspace first.
+/// `default` first, then by name.
 fn sort_workspaces(workspaces: &mut [String]) {
     workspaces.sort_by(|a, b| {
         (a != DEFAULT_WORKSPACE)
