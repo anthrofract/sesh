@@ -1,7 +1,8 @@
 use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
+use std::cmp::Reverse;
 
 /// Candidates filtered by the input's text. Matches are ordered from worst to best, so the best
-/// match is drawn closest to the input line.
+/// match is drawn closest to the input line, and the best is selected.
 pub struct Picker {
     candidates: Vec<Candidate>,
     pub matches: Vec<Match>,
@@ -52,8 +53,10 @@ impl Picker {
                 ))
             })
             .collect();
-        scored.sort_by_key(|(score, _)| *score);
-        self.matches = scored.into_iter().map(|(_, m)| m).collect();
+        // Reversing a stable best-first sort keeps tied candidates in their original order upwards
+        // from the input line.
+        scored.sort_by_key(|(score, _)| Reverse(*score));
+        self.matches = scored.into_iter().rev().map(|(_, m)| m).collect();
         self.selected = self.matches.len().saturating_sub(1);
     }
 
