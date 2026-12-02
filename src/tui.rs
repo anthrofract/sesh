@@ -136,8 +136,8 @@ impl Model {
         Ok(())
     }
 
-    /// Selects `selected`, unfolding its project if it's a workspace, or else the current session's
-    /// row, or else the first.
+    /// Lists projects with a running session first. Selects `selected`, unfolding its project if
+    /// it's a workspace, or else the current session's row, or else the first.
     fn build_rows(&mut self, selected: Option<Row>) {
         if let Some(Row {
             project,
@@ -146,10 +146,16 @@ impl Model {
         {
             self.folded.remove(project);
         }
-        self.rows = self
-            .projects
-            .list()
-            .iter()
+        let (active, inactive): (Vec<_>, Vec<_>) =
+            self.projects.list().iter().partition(|project| {
+                project
+                    .workspaces()
+                    .iter()
+                    .any(|workspace| self.running.contains(&project.workspace_id(workspace)))
+            });
+        self.rows = active
+            .into_iter()
+            .chain(inactive)
             .flat_map(|project| {
                 let workspaces = if self.folded.contains(project.name()) {
                     &[]
@@ -456,10 +462,11 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                     if matches!(answer.to_lowercase().as_str(), "y" | "yes") {
                         actions::delete_project(&mut model.projects, &project)?;
                         model.panel = Some(Panel::Output(format!("Deleted project '{project}'.")));
-                        model.select_after_load = model.projects.list().first().map(|first| Row {
-                            project: first.name().to_owned(),
-                            workspace: None,
-                        });
+                        model.select_after_load = model
+                            .rows
+                            .iter()
+                            .find(|row| row.project != project)
+                            .cloned();
                         Some(model.after_action())
                     } else {
                         None
