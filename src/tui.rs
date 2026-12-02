@@ -4,6 +4,7 @@ mod view;
 
 use crate::{
     actions,
+    error::UserError,
     project::{Project, Projects},
     session,
 };
@@ -33,6 +34,8 @@ struct Model {
 
 enum Panel {
     Help(Vec<HelpGroup>),
+    Output(String),
+    Error(String),
 }
 
 /// Indices into `Model::projects`; `workspace` is `None` on a project's own line.
@@ -135,7 +138,13 @@ pub fn run(roots: Vec<PathBuf>, popup: bool) -> Result<()> {
         terminal.draw(|frame| view(&mut model, frame))?;
         let mut next = read_key()?.and_then(|key| message(&mut model, key));
         while let Some(message) = next {
-            next = update(&mut model, message)?;
+            next = match update(&mut model, message) {
+                Ok(next) => next,
+                Err(err) => {
+                    model.panel = Some(Panel::Error(err.downcast::<UserError>()?.0));
+                    None
+                }
+            };
         }
     }
     Ok(())
@@ -210,11 +219,10 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 workspace: Some(workspace),
             }) => {
                 let project = model.project(project);
-                actions::open(
-                    &model.projects,
-                    project.name(),
-                    &project.workspaces()[workspace],
-                )?;
+                let workspace = &project.workspaces()[workspace];
+                actions::open(project, workspace)?;
+                let id = project.workspace_id(workspace);
+                model.panel = Some(Panel::Output(format!("Switched to session '{id}'.")));
                 Some(model.after_action())
             }
             _ => None,

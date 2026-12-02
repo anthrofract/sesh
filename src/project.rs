@@ -1,4 +1,4 @@
-use crate::jj;
+use crate::{error::UserError, jj};
 use anyhow::{Context, Result, bail};
 use rand::seq::IndexedRandom;
 use std::{
@@ -69,17 +69,19 @@ impl Projects {
             .roots
             .iter()
             .find(|path| path.file_name() == Some(root.as_ref()))
-            .with_context(|| format!("no root named {root}"))?
+            .ok_or_else(|| UserError(format!("no root named {root}")))?
             .clone();
         let name = name.unwrap_or_else(|| repo_name(url)).to_owned();
         if Path::new(&name).file_name() != Some(name.as_ref()) {
-            bail!("invalid project name {name}: it must be a single directory name");
+            bail!(UserError(format!(
+                "invalid project name {name}: it must be a single directory name"
+            )));
         }
         if let Ok(other) = self.get(&name) {
-            bail!(
+            bail!(UserError(format!(
                 "project {name} already exists in {}",
                 other.path().display()
-            );
+            )));
         }
         jj::clone(url, &root.join(&name).join(DEFAULT_WORKSPACE))?;
         self.projects.push(Project {
@@ -154,10 +156,15 @@ impl Project {
 
     pub fn add_workspace(&mut self, name: &str) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
-            bail!("invalid workspace name {name}: it must be a single directory name");
+            bail!(UserError(format!(
+                "invalid workspace name {name}: it must be a single directory name"
+            )));
         }
         if self.has_workspace(name) {
-            bail!("project {} already has a workspace {name}", self.name);
+            bail!(UserError(format!(
+                "project {} already has a workspace {name}",
+                self.name
+            )));
         }
         jj::add_workspace(
             &self.default_workspace_path(),
@@ -171,7 +178,9 @@ impl Project {
 
     pub fn remove_workspace(&mut self, name: &str) -> Result<()> {
         if name == DEFAULT_WORKSPACE {
-            bail!("the default workspace can't be removed");
+            bail!(UserError(
+                "the default workspace can't be removed".to_owned()
+            ));
         }
         let dir = self.workspace_path(name)?;
         jj::forget_workspace(&self.default_workspace_path(), name)?;

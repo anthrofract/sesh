@@ -4,7 +4,7 @@ use ratatui::{
     layout::{Constraint, Layout},
     style::{Color, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, List, Paragraph},
+    widgets::{Block, Borders, List, Paragraph, Wrap},
 };
 use std::{iter, path::Path};
 
@@ -12,9 +12,16 @@ const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 const HELP_COLUMN_GAP: usize = 4;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
-    let panel = model.panel.as_ref().map(panel_text);
-    // Extra lines for the panel's top border and a blank line below it.
-    let panel_height = panel.as_ref().map_or(0, |text| text.height() as u16 + 2);
+    let panel = model.panel.as_ref().map(|panel| {
+        let block = Block::new().borders(Borders::TOP).border_style(Color::Blue);
+        Paragraph::new(panel_text(panel))
+            .block(block)
+            .wrap(Wrap { trim: false })
+    });
+    // The wrapped text and border, plus a blank line below.
+    let panel_height = panel.as_ref().map_or(0, |paragraph| {
+        paragraph.line_count(frame.area().width) as u16 + 1
+    });
     let [header_area, _, list_area, panel_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -25,16 +32,23 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
     frame.render_widget(header(model), header_area);
     let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
     frame.render_stateful_widget(list, list_area, &mut model.cursor);
-    if let Some(text) = panel {
-        let block = Block::new().borders(Borders::TOP).border_style(Color::Blue);
-        frame.render_widget(Paragraph::new(text).block(block), panel_area);
+    if let Some(paragraph) = panel {
+        frame.render_widget(paragraph, panel_area);
     }
 }
 
 fn panel_text(panel: &Panel) -> Text<'static> {
     match panel {
         Panel::Help(groups) => help_text(groups),
+        Panel::Output(text) => indented(text).into(),
+        Panel::Error(text) => Text::from(indented(text)).red(),
     }
+}
+
+fn indented(text: &str) -> Vec<Line<'static>> {
+    text.lines()
+        .map(|line| Line::from(format!(" {line}")))
+        .collect()
 }
 
 fn help_text(groups: &[HelpGroup]) -> Text<'static> {

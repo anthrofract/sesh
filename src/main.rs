@@ -1,6 +1,7 @@
 mod actions;
 mod command;
 mod config;
+mod error;
 mod jj;
 mod project;
 mod session;
@@ -81,7 +82,7 @@ fn run_command(command: Command, roots: &[PathBuf]) -> Result<()> {
             &project,
             workspace.as_deref(),
         )?)?,
-        Command::Open { project, workspace } => actions::open(&projects, &project, &workspace)?,
+        Command::Open { project, workspace } => actions::open(projects.get(&project)?, &workspace)?,
         Command::Remove { project, workspace } => {
             actions::remove(&mut projects, &project, &workspace)?
         }

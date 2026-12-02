@@ -74,8 +74,8 @@ pub fn create(
     WorkspaceInfo::new(project, &workspace, true)
 }
 
-pub fn open(projects: &Projects, project: &str, workspace: &str) -> Result<()> {
-    session::open(projects.get(project)?, workspace)
+pub fn open(project: &Project, workspace: &str) -> Result<()> {
+    session::open(project, workspace)
 }
 
 /// Kills the session last, so removing the session sesh runs in still completes.
