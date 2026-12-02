@@ -68,12 +68,12 @@ impl CommandTree {
             Some(Message::Clone { named: true }),
         );
         tree.bind("Commands", "Delete", &[d], None);
-        tree.bind("Delete", "Selected", &[d, d], Some(Message::Delete));
+        tree.bind("Delete", "Sessions", &[d, d], Some(Message::DeleteSession));
         tree.bind(
             "Delete",
-            "Session",
-            &[d, KeyCode::Char('s')],
-            Some(Message::DeleteSession),
+            "Sessions and workspaces",
+            &[d, KeyCode::Char('D')],
+            Some(Message::Delete),
         );
         tree
     }
