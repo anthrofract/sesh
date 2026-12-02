@@ -32,11 +32,6 @@ pub fn close(project: &Project, workspace: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether the workspace's session is running.
-pub fn is_running(project: &Project, workspace: &str) -> Result<bool> {
-    exists(&name(project, workspace))
-}
-
 /// The name of a workspace's session, `<project>/<workspace>`, which identifies it in tmux. tmux
 /// can't target a session whose name contains `.` or `:`, which it parses as window and pane
 /// separators, or starts with `$`, which marks a session ID, so these are replaced with `_`.

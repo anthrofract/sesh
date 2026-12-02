@@ -39,7 +39,7 @@ The `default` workspace holds the repo itself, so it cannot be removed.
 
 ## Operations
 
-- **New workspace**: create a workspace at `trunk()`, or at a chosen revision, then open its session. The name is a random petname-style name such as `brave-otter` unless one is given. An initial agent prompt can be given.
+- **New workspace**: create a workspace at `trunk()`, or at a chosen revision, then open its session. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
 - **Open**: create the workspace's session from the layout if it is not running, then switch to it, or attach when outside tmux.
 - **Close**: kill the session and keep the workspace.
 - **Remove**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that removing the session you are in still completes. There are no safety checks for now.

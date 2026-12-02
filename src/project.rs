@@ -1,8 +1,9 @@
 use crate::jj;
 use anyhow::{Context, Result, bail};
+use rand::seq::IndexedRandom;
 use std::{
     fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 /// Name of the workspace that holds the project's repo.
@@ -78,22 +79,11 @@ impl Projects {
             .find(|project| project.name == name)
             .with_context(|| format!("no project named {name}"))
     }
-
-    /// The project containing `dir`, which must be a canonical path.
-    pub fn current(&self, dir: &Path) -> Option<&Project> {
-        self.0
-            .iter()
-            .find(|project| project.relative(dir).is_some())
-    }
 }
 
 impl Project {
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     pub fn path(&self) -> PathBuf {
@@ -105,15 +95,29 @@ impl Project {
     }
 
     pub fn workspace_path(&self, name: &str) -> Result<PathBuf> {
-        if !self.workspaces.iter().any(|workspace| workspace == name) {
+        if !self.has_workspace(name) {
             bail!("project {} has no workspace {name}", self.name);
         }
         Ok(self.path().join(name))
     }
 
+    /// A random workspace name of two BIP39 English words, such as `brave-oven`, that the project
+    /// doesn't use yet.
+    pub fn unused_workspace_name(&self) -> String {
+        let words = bip39::Language::English.word_list();
+        let mut rng = rand::rng();
+        let mut word = || words.choose(&mut rng).expect("the word list isn't empty");
+        loop {
+            let name = format!("{}-{}", word(), word());
+            if !self.has_workspace(&name) {
+                break name;
+            }
+        }
+    }
+
     /// Creates a jj workspace at trunk.
     pub fn add_workspace(&mut self, name: &str) -> Result<()> {
-        if self.workspaces.iter().any(|workspace| workspace == name) {
+        if self.has_workspace(name) {
             bail!("project {} already has a workspace {name}", self.name);
         }
         jj::add_workspace(
@@ -138,21 +142,12 @@ impl Project {
         Ok(())
     }
 
+    fn has_workspace(&self, name: &str) -> bool {
+        self.workspaces.iter().any(|workspace| workspace == name)
+    }
+
     fn default_workspace_path(&self) -> PathBuf {
         self.path().join(DEFAULT_WORKSPACE)
-    }
-
-    /// The workspace containing `dir`, which must be a canonical path.
-    pub fn current_workspace(&self, dir: &Path) -> Option<&str> {
-        let first = self.relative(dir)?.components().next()?;
-        self.workspaces()
-            .find(|workspace| first == Component::Normal(workspace.as_ref()))
-    }
-
-    /// `dir` relative to the project's directory, if it's inside it.
-    fn relative<'a>(&self, dir: &'a Path) -> Option<&'a Path> {
-        let mut rest = dir.strip_prefix(&self.root).ok()?.components();
-        (rest.next()? == Component::Normal(self.name.as_ref())).then_some(rest.as_path())
     }
 }
 
@@ -243,34 +238,6 @@ mod tests {
         mkdirs(b.path(), &[&["hashi", "default", ".jj"]]);
 
         assert!(Projects::discover(&[a.path().to_path_buf(), b.path().to_path_buf()]).is_err());
-    }
-
-    #[test]
-    fn finds_current_project_and_workspace() {
-        let root = TempDir::new().unwrap();
-        mkdirs(
-            root.path(),
-            &[
-                &["hashi", "default", ".jj"],
-                &["hashi", "brave-otter", ".jj"],
-                &["hashi", "brave-otter", "src"],
-                &["hashi-2", "default", ".jj"],
-            ],
-        );
-        let projects = Projects::discover(&[root.path().to_path_buf()]).unwrap();
-        let hashi = projects.get("hashi").unwrap();
-        let dir = hashi.path().join("brave-otter").join("src");
-
-        assert_eq!(projects.current(&dir).unwrap().name(), "hashi");
-        assert_eq!(hashi.current_workspace(&dir), Some("brave-otter"));
-        assert_eq!(hashi.current_workspace(&hashi.path()), None);
-        assert_eq!(
-            projects
-                .current(&projects.get("hashi-2").unwrap().path())
-                .unwrap()
-                .name(),
-            "hashi-2"
-        );
     }
 
     #[test]
