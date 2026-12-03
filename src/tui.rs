@@ -239,6 +239,46 @@ impl Model {
     fn selected(&self) -> Option<&Row> {
         self.rows.get(self.cursor.selected()?)
     }
+
+    /// The selected row's project, for commands on a project or any of its workspaces.
+    fn selected_project(&self) -> Result<String> {
+        match self.selected() {
+            Some(Row::Project(project) | Row::Workspace { project, .. }) => Ok(project.clone()),
+            _ => bail!(invalid_selection()),
+        }
+    }
+
+    fn selected_workspace(&self) -> Result<(String, String)> {
+        match self.selected() {
+            Some(Row::Workspace { project, workspace }) => Ok((project.clone(), workspace.clone())),
+            _ => bail!(invalid_selection()),
+        }
+    }
+
+    /// The row of the workspace with session name `id`.
+    fn workspace_row(&self, id: &str) -> Option<Row> {
+        self.projects.list().iter().find_map(|project| {
+            project
+                .workspaces()
+                .iter()
+                .find(|workspace| project.workspace_id(workspace) == id)
+                .map(|workspace| Row::Workspace {
+                    project: project.name().to_owned(),
+                    workspace: workspace.clone(),
+                })
+        })
+    }
+
+    fn ask(&mut self, input: Input) {
+        self.panel = Some(Panel::Input(Box::new(input)));
+    }
+
+    /// Shows `message`, then reloads, selecting `select` if given.
+    fn done(&mut self, message: String, select: Option<Row>) -> Option<Message> {
+        self.panel = Some(Panel::Output(message));
+        self.select_after_load = select;
+        Some(Message::Refresh)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -261,7 +301,8 @@ enum Message {
     RightClick(Position),
     ToggleFold,
     Find { open: bool },
-    Start { prompt: bool },
+    Start,
+    StartWithPrompt,
 }
 
 /// Replays `keys` as key presses before the first draw, such as `o` to find and open a workspace.
@@ -385,303 +426,290 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
 
 /// Returns a follow-up message to handle next, if any.
 fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
-    let next = match message {
-        Message::Quit => {
-            model.quit = true;
-            None
-        }
-        Message::MoveDown => {
-            model.cursor.select_next();
-            None
-        }
-        Message::MoveUp => {
-            model.cursor.select_previous();
-            None
-        }
-        Message::Click(position) | Message::RightClick(position) => {
-            let index = model
-                .list_area
-                .contains(position)
-                .then(|| model.cursor.offset() + usize::from(position.y - model.list_area.y))
-                .filter(|index| *index < model.rows.len());
-            match index {
-                Some(index) => {
-                    model.cursor.select(Some(index));
-                    matches!(message, Message::RightClick(_)).then_some(Message::ToggleFold)
-                }
-                None => None,
-            }
-        }
-        Message::ToggleFold => {
-            let selected = match model.selected().cloned() {
-                Some(Row::Group(group)) => {
-                    if !model.folded_groups.remove(&group) {
-                        model.folded_groups.insert(group);
-                    }
-                    Some(Row::Group(group))
-                }
-                Some(Row::Project(project)) => {
-                    if !model.folded.remove(&project) {
-                        model.folded.insert(project.clone());
-                    }
-                    Some(Row::Project(project))
-                }
-                Some(Row::Workspace { project, .. }) => {
-                    model.folded.insert(project.clone());
-                    Some(Row::Project(project))
-                }
-                None => None,
-            };
-            model.build_rows(selected);
-            None
-        }
-        Message::ShowHelp => {
-            model.pending_keys.clear();
-            let navigation = HelpGroup {
-                title: "Navigation".to_owned(),
-                entries: NAVIGATION_HELP
-                    .iter()
-                    .map(|(key, description)| ((*key).to_owned(), (*description).to_owned()))
-                    .collect(),
-            };
-            let mut groups = model.commands.help().to_vec();
-            groups.push(navigation);
-            model.panel = Some(Panel::Help(groups));
-            None
-        }
+    match message {
+        Message::Quit => model.quit = true,
+        Message::MoveDown => model.cursor.select_next(),
+        Message::MoveUp => model.cursor.select_previous(),
+        Message::Click(position) => return Ok(click(model, position, false)),
+        Message::RightClick(position) => return Ok(click(model, position, true)),
+        Message::ToggleFold => toggle_fold(model),
+        Message::ShowHelp => show_help(model),
         Message::ClosePanel => {
             model.pending_keys.clear();
             model.panel = None;
-            None
         }
-        Message::Find { open } => {
-            model.pending_keys.clear();
-            let candidates = model
-                .groups()
-                .into_iter()
-                .flat_map(|(_, projects)| projects)
-                .flat_map(|project| {
-                    project.workspaces().iter().map(|workspace| {
-                        let id = project.workspace_id(workspace);
-                        Candidate {
-                            display: id.clone(),
-                            value: id,
-                        }
-                    })
-                })
-                .collect();
-            let prompt = if open {
-                "Open workspace"
-            } else {
-                "Find workspace"
-            };
-            let input = Input::picker(prompt.to_owned(), candidates, InputAction::Find { open });
-            model.panel = Some(Panel::Input(Box::new(input)));
-            None
+        Message::Find { open } => find(model, open),
+        Message::Refresh => model.load()?,
+        Message::Open => return open(model),
+        Message::New => {
+            let project = model.selected_project()?;
+            return new_workspace(model, project, None);
         }
-        Message::Refresh => {
-            model.load()?;
-            None
+        Message::NewNamed => {
+            let project = model.selected_project()?;
+            let prompt = format!("New in '{project}'");
+            model.ask(Input::new(
+                prompt,
+                "",
+                InputAction::NewWorkspace { project },
+            ));
         }
-        Message::Open => match model.selected().cloned() {
-            Some(Row::Workspace { project, workspace }) => {
-                let project = model.projects.get(&project)?;
-                actions::open(project, &workspace, &model.config.windows)?;
-                Some(Message::Quit)
-            }
-            Some(Row::Group(_)) => bail!(invalid_selection()),
-            _ => None,
-        },
-        Message::New => match model.selected().cloned() {
-            Some(Row::Project(project) | Row::Workspace { project, .. }) => {
-                new_workspace(model, project, None)?
-            }
-            Some(Row::Group(_)) => bail!(invalid_selection()),
-            None => None,
-        },
-        Message::NewNamed => match model.selected().cloned() {
-            Some(Row::Project(project) | Row::Workspace { project, .. }) => {
-                let prompt = format!("New in '{project}'");
-                let action = InputAction::NewWorkspace { project };
-                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
-                None
-            }
-            Some(Row::Group(_)) => bail!(invalid_selection()),
-            None => None,
-        },
-        Message::NewStart => match model.selected().cloned() {
-            Some(Row::Project(project) | Row::Workspace { project, .. }) => {
-                let prompt = format!("Prompt for new workspace in '{project}'");
-                let action = InputAction::NewStart { project };
-                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
-                None
-            }
-            Some(Row::Group(_)) => bail!(invalid_selection()),
-            None => None,
-        },
+        Message::NewStart => {
+            let project = model.selected_project()?;
+            let prompt = format!("Prompt for new workspace in '{project}'");
+            model.ask(Input::new(prompt, "", InputAction::NewStart { project }));
+        }
         Message::Clone { named } => {
-            let input = Input::new("Clone URL".to_owned(), "", InputAction::CloneUrl { named });
-            model.panel = Some(Panel::Input(Box::new(input)));
-            None
+            model.ask(Input::new(
+                "Clone URL".to_owned(),
+                "",
+                InputAction::CloneUrl { named },
+            ));
         }
-        Message::Start { prompt } => match model.selected().cloned() {
-            Some(Row::Workspace { project, workspace }) if prompt => {
-                let id = model.projects.get(&project)?.workspace_id(&workspace);
-                let action = InputAction::Start { project, workspace };
-                let input = Input::new(format!("Prompt for '{id}'"), "", action);
-                model.panel = Some(Panel::Input(Box::new(input)));
-                None
+        Message::Start => {
+            let (project, workspace) = model.selected_workspace()?;
+            return start_session(model, project, workspace, None);
+        }
+        Message::StartWithPrompt => {
+            let (project, workspace) = model.selected_workspace()?;
+            let prompt = format!(
+                "Prompt for '{}'",
+                model.project(&project).workspace_id(&workspace)
+            );
+            model.ask(Input::new(
+                prompt,
+                "",
+                InputAction::Start { project, workspace },
+            ));
+        }
+        Message::SubmitInput => {
+            if let Some(Panel::Input(input)) = model.panel.take()
+                && let Some(value) = input.value()
+            {
+                return submit(model, value, input.action);
             }
-            Some(Row::Workspace { project, workspace }) => {
-                start_session(model, &project, &workspace, None)?
+        }
+        Message::Delete => return delete(model),
+        Message::DeleteSession => return delete_session(model),
+    }
+    Ok(None)
+}
+
+/// Acts on the `value` submitted to an input.
+fn submit(model: &mut Model, value: String, action: InputAction) -> Result<Option<Message>> {
+    match action {
+        InputAction::NewWorkspace { project } => {
+            return new_workspace(model, project, Some(&value));
+        }
+        InputAction::NewStart { project } => {
+            let workspace = actions::new_workspace(model.projects.get_mut(&project)?, None)?;
+            return start_session(model, project, workspace.name, Some(&value));
+        }
+        InputAction::Start { project, workspace } => {
+            return start_session(model, project, workspace, Some(&value));
+        }
+        InputAction::CloneUrl { named } => {
+            let roots = model.projects.roots().iter().filter_map(|root| {
+                Some(Candidate {
+                    display: view::tilde(root, &model.home),
+                    value: root.file_name()?.to_str()?.to_owned(),
+                })
+            });
+            let action = InputAction::CloneRoot { url: value, named };
+            model.ask(Input::picker(
+                "Clone into".to_owned(),
+                roots.collect(),
+                action,
+            ));
+        }
+        InputAction::CloneRoot { url, named: false } => {
+            return clone_project(model, &value, &url, None);
+        }
+        InputAction::CloneRoot { url, named: true } => {
+            let name = repo_name(&url).to_owned();
+            let action = InputAction::CloneName { url, root: value };
+            model.ask(Input::new("Project name".to_owned(), &name, action));
+        }
+        InputAction::CloneName { url, root } => {
+            return clone_project(model, &root, &url, Some(&value));
+        }
+        InputAction::Find { open } => {
+            let row = model.workspace_row(&value);
+            model.build_rows(row);
+            return Ok(open.then_some(Message::Open));
+        }
+        InputAction::DeleteProject { project } if confirmed(&value) => {
+            actions::delete_project(&mut model.projects, &project)?;
+            let select = model
+                .rows
+                .iter()
+                .find(|row| matches!(row, Row::Project(name) if *name != project))
+                .cloned();
+            return Ok(model.done(format!("Deleted project '{project}'."), select));
+        }
+        InputAction::DeleteSessions { project } if confirmed(&value) => {
+            let count = actions::delete_sessions(model.projects.get(&project)?)?;
+            let sessions = if count == 1 { "session" } else { "sessions" };
+            let message = format!("Deleted {count} {sessions} in '{project}'.");
+            return Ok(model.done(message, None));
+        }
+        InputAction::DeleteProject { .. } | InputAction::DeleteSessions { .. } => {}
+    }
+    Ok(None)
+}
+
+/// Selects the clicked row, and toggles its fold if `toggle`.
+fn click(model: &mut Model, position: Position, toggle: bool) -> Option<Message> {
+    let index = model
+        .list_area
+        .contains(position)
+        .then(|| model.cursor.offset() + usize::from(position.y - model.list_area.y))
+        .filter(|index| *index < model.rows.len())?;
+    model.cursor.select(Some(index));
+    toggle.then_some(Message::ToggleFold)
+}
+
+/// Folds or unfolds the selected group or project. On a workspace, folds its project.
+fn toggle_fold(model: &mut Model) {
+    let selected = match model.selected().cloned() {
+        Some(Row::Group(group)) => {
+            if !model.folded_groups.remove(&group) {
+                model.folded_groups.insert(group);
             }
-            Some(_) => bail!(invalid_selection()),
-            None => None,
-        },
-        Message::SubmitInput => match model.panel.take() {
-            Some(Panel::Input(input)) => match (input.value(), input.action) {
-                (None, _) => None,
-                (Some(value), InputAction::NewWorkspace { project }) => {
-                    new_workspace(model, project, Some(&value))?
-                }
-                (Some(url), InputAction::CloneUrl { named }) => {
-                    let roots = model.projects.roots().iter().filter_map(|root| {
-                        Some(Candidate {
-                            display: view::tilde(root, &model.home),
-                            value: root.file_name()?.to_str()?.to_owned(),
-                        })
-                    });
-                    let action = InputAction::CloneRoot { url, named };
-                    let input = Input::picker("Clone into".to_owned(), roots.collect(), action);
-                    model.panel = Some(Panel::Input(Box::new(input)));
-                    None
-                }
-                (Some(root), InputAction::CloneRoot { url, named: false }) => {
-                    clone_project(model, &root, &url, None)?
-                }
-                (Some(root), InputAction::CloneRoot { url, named: true }) => {
-                    let name = repo_name(&url).to_owned();
-                    let action = InputAction::CloneName { url, root };
-                    let input = Input::new("Project name".to_owned(), &name, action);
-                    model.panel = Some(Panel::Input(Box::new(input)));
-                    None
-                }
-                (Some(name), InputAction::CloneName { url, root }) => {
-                    clone_project(model, &root, &url, Some(&name))?
-                }
-                (Some(id), InputAction::Find { open }) => {
-                    let row = model.projects.list().iter().find_map(|project| {
-                        project
-                            .workspaces()
-                            .iter()
-                            .find(|workspace| project.workspace_id(workspace) == id)
-                            .map(|workspace| Row::Workspace {
-                                project: project.name().to_owned(),
-                                workspace: workspace.clone(),
-                            })
-                    });
-                    model.build_rows(row);
-                    open.then_some(Message::Open)
-                }
-                (Some(answer), InputAction::DeleteProject { project }) => {
-                    if confirmed(&answer) {
-                        actions::delete_project(&mut model.projects, &project)?;
-                        model.panel = Some(Panel::Output(format!("Deleted project '{project}'.")));
-                        model.select_after_load = model
-                            .rows
-                            .iter()
-                            .find(|row| matches!(row, Row::Project(name) if *name != project))
-                            .cloned();
-                        Some(Message::Refresh)
-                    } else {
-                        None
-                    }
-                }
-                (Some(answer), InputAction::DeleteSessions { project }) => {
-                    if confirmed(&answer) {
-                        let count = actions::delete_sessions(model.projects.get(&project)?)?;
-                        let sessions = if count == 1 { "session" } else { "sessions" };
-                        model.panel = Some(Panel::Output(format!(
-                            "Deleted {count} {sessions} in '{project}'."
-                        )));
-                        Some(Message::Refresh)
-                    } else {
-                        None
-                    }
-                }
-                (Some(prompt), InputAction::Start { project, workspace }) => {
-                    start_session(model, &project, &workspace, Some(&prompt))?
-                }
-                (Some(prompt), InputAction::NewStart { project }) => {
-                    let workspace =
-                        actions::new_workspace(model.projects.get_mut(&project)?, None)?;
-                    let next = start_session(model, &project, &workspace.name, Some(&prompt))?;
-                    model.select_after_load = Some(Row::Workspace {
-                        project,
-                        workspace: workspace.name,
-                    });
-                    next
-                }
-            },
-            _ => None,
-        },
-        Message::Delete => match model.selected().cloned() {
-            Some(Row::Workspace { project, workspace }) => {
-                let p = model.projects.get_mut(&project)?;
-                let killed = actions::delete_workspace(p, &workspace)?;
-                let id = p.workspace_id(&workspace);
-                let message = if killed {
-                    format!("Deleted workspace and session '{id}'.")
-                } else {
-                    format!("Deleted workspace '{id}'.")
-                };
-                model.panel = Some(Panel::Output(message));
-                model.select_after_load = Some(Row::Workspace {
-                    project,
-                    workspace: DEFAULT_WORKSPACE.to_owned(),
-                });
-                Some(Message::Refresh)
+            Some(Row::Group(group))
+        }
+        Some(Row::Project(project)) => {
+            if !model.folded.remove(&project) {
+                model.folded.insert(project.clone());
             }
-            Some(Row::Project(project)) => {
-                let prompt = format!("Completely delete project '{project}' (y/yes)");
-                let action = InputAction::DeleteProject { project };
-                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
-                None
-            }
-            Some(Row::Group(_)) => bail!(invalid_selection()),
-            None => None,
-        },
-        Message::DeleteSession => match model.selected().cloned() {
-            Some(Row::Workspace { project, workspace }) => {
-                let project = model.projects.get(&project)?;
-                let id = project.workspace_id(&workspace);
-                if !actions::delete_session(project, &workspace)? {
-                    bail!(UserError(format!("No session for '{id}'.")));
-                }
-                model.panel = Some(Panel::Output(format!("Deleted session '{id}'.")));
-                Some(Message::Refresh)
-            }
-            Some(Row::Project(project)) => {
-                let p = model.projects.get(&project)?;
-                let count = p
-                    .workspaces()
-                    .iter()
-                    .filter(|workspace| model.running.contains_key(&p.workspace_id(workspace)))
-                    .count();
-                if count == 0 {
-                    bail!(UserError(format!("No sessions in '{project}'.")));
-                }
-                let sessions = if count == 1 { "session" } else { "sessions" };
-                let prompt = format!("Delete {count} {sessions} in '{project}' (y/yes)");
-                let action = InputAction::DeleteSessions { project };
-                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
-                None
-            }
-            Some(Row::Group(_)) => bail!(invalid_selection()),
-            None => None,
-        },
+            Some(Row::Project(project))
+        }
+        Some(Row::Workspace { project, .. }) => {
+            model.folded.insert(project.clone());
+            Some(Row::Project(project))
+        }
+        None => None,
     };
-    Ok(next)
+    model.build_rows(selected);
+}
+
+fn show_help(model: &mut Model) {
+    model.pending_keys.clear();
+    let navigation = HelpGroup {
+        title: "Navigation".to_owned(),
+        entries: NAVIGATION_HELP
+            .iter()
+            .map(|(key, description)| ((*key).to_owned(), (*description).to_owned()))
+            .collect(),
+    };
+    let mut groups = model.commands.help().to_vec();
+    groups.push(navigation);
+    model.panel = Some(Panel::Help(groups));
+}
+
+/// Asks for a workspace in a picker, then selects it, and opens it if `open`.
+fn find(model: &mut Model, open: bool) {
+    model.pending_keys.clear();
+    let candidates = model
+        .groups()
+        .into_iter()
+        .flat_map(|(_, projects)| projects)
+        .flat_map(|project| {
+            project.workspaces().iter().map(|workspace| {
+                let id = project.workspace_id(workspace);
+                Candidate {
+                    display: id.clone(),
+                    value: id,
+                }
+            })
+        })
+        .collect();
+    let prompt = if open {
+        "Open workspace"
+    } else {
+        "Find workspace"
+    };
+    model.ask(Input::picker(
+        prompt.to_owned(),
+        candidates,
+        InputAction::Find { open },
+    ));
+}
+
+/// Opens the selected workspace's session and quits. Does nothing on a project.
+fn open(model: &mut Model) -> Result<Option<Message>> {
+    match model.selected() {
+        Some(Row::Workspace { project, workspace }) => {
+            actions::open(model.project(project), workspace, &model.config.windows)?;
+            Ok(Some(Message::Quit))
+        }
+        Some(Row::Project(_)) => Ok(None),
+        _ => bail!(invalid_selection()),
+    }
+}
+
+/// Deletes the selected workspace, or asks to confirm deleting the selected project.
+fn delete(model: &mut Model) -> Result<Option<Message>> {
+    match model.selected().cloned() {
+        Some(Row::Workspace { project, workspace }) => {
+            let p = model.projects.get_mut(&project)?;
+            let killed = actions::delete_workspace(p, &workspace)?;
+            let id = p.workspace_id(&workspace);
+            let message = if killed {
+                format!("Deleted workspace and session '{id}'.")
+            } else {
+                format!("Deleted workspace '{id}'.")
+            };
+            let default = Row::Workspace {
+                project,
+                workspace: DEFAULT_WORKSPACE.to_owned(),
+            };
+            Ok(model.done(message, Some(default)))
+        }
+        Some(Row::Project(project)) => {
+            let prompt = format!("Completely delete project '{project}' (y/yes)");
+            model.ask(Input::new(
+                prompt,
+                "",
+                InputAction::DeleteProject { project },
+            ));
+            Ok(None)
+        }
+        _ => bail!(invalid_selection()),
+    }
+}
+
+/// Kills the selected workspace's session, or asks to confirm killing all of a project's.
+fn delete_session(model: &mut Model) -> Result<Option<Message>> {
+    match model.selected().cloned() {
+        Some(Row::Workspace { project, workspace }) => {
+            let id = model.project(&project).workspace_id(&workspace);
+            if !actions::delete_session(model.project(&project), &workspace)? {
+                bail!(UserError(format!("No session for '{id}'.")));
+            }
+            Ok(model.done(format!("Deleted session '{id}'."), None))
+        }
+        Some(Row::Project(project)) => {
+            let p = model.project(&project);
+            let count = p
+                .workspaces()
+                .iter()
+                .filter(|workspace| model.running.contains_key(&p.workspace_id(workspace)))
+                .count();
+            if count == 0 {
+                bail!(UserError(format!("No sessions in '{project}'.")));
+            }
+            let sessions = if count == 1 { "session" } else { "sessions" };
+            let prompt = format!("Delete {count} {sessions} in '{project}' (y/yes)");
+            model.ask(Input::new(
+                prompt,
+                "",
+                InputAction::DeleteSessions { project },
+            ));
+            Ok(None)
+        }
+        _ => bail!(invalid_selection()),
+    }
 }
 
 fn confirmed(answer: &str) -> bool {
@@ -692,19 +720,21 @@ fn invalid_selection() -> UserError {
     UserError("Invalid selection.".to_owned())
 }
 
+/// Starts the session in the background and selects its workspace.
 fn start_session(
     model: &mut Model,
-    project: &str,
-    workspace: &str,
+    project: String,
+    workspace: String,
     prompt: Option<&str>,
 ) -> Result<Option<Message>> {
-    let project = model.projects.get(project)?;
-    let workspace = actions::start(project, workspace, &model.config.windows, prompt)?;
-    model.panel = Some(Panel::Output(format!(
-        "Started session '{}'.",
-        workspace.id
-    )));
-    Ok(Some(Message::Refresh))
+    let info = actions::start(
+        model.project(&project),
+        &workspace,
+        &model.config.windows,
+        prompt,
+    )?;
+    let message = format!("Started session '{}'.", info.id);
+    Ok(model.done(message, Some(Row::Workspace { project, workspace })))
 }
 
 fn new_workspace(
@@ -713,15 +743,12 @@ fn new_workspace(
     name: Option<&str>,
 ) -> Result<Option<Message>> {
     let workspace = actions::new_workspace(model.projects.get_mut(&project)?, name)?;
-    model.panel = Some(Panel::Output(format!(
-        "Created workspace '{}'.",
-        workspace.id
-    )));
-    model.select_after_load = Some(Row::Workspace {
+    let message = format!("Created workspace '{}'.", workspace.id);
+    let select = Row::Workspace {
         project,
         workspace: workspace.name,
-    });
-    Ok(Some(Message::Refresh))
+    };
+    Ok(model.done(message, Some(select)))
 }
 
 fn clone_project(
@@ -731,7 +758,6 @@ fn clone_project(
     name: Option<&str>,
 ) -> Result<Option<Message>> {
     let project = actions::clone(&mut model.projects, root, url, name)?;
-    model.panel = Some(Panel::Output(format!("Cloned project '{}'.", project.name)));
-    model.select_after_load = Some(Row::Project(project.name));
-    Ok(Some(Message::Refresh))
+    let message = format!("Cloned project '{}'.", project.name);
+    Ok(model.done(message, Some(Row::Project(project.name))))
 }

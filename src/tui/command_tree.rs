@@ -79,13 +79,13 @@ impl CommandTree {
             "Start",
             "Session with prompt",
             &[s, s],
-            Some(Message::Start { prompt: true }),
+            Some(Message::StartWithPrompt),
         );
         tree.bind(
             "Start",
             "Session",
             &[s, KeyCode::Char('S')],
-            Some(Message::Start { prompt: false }),
+            Some(Message::Start),
         );
         tree.bind("Commands", "Delete", &[d], None);
         tree.bind("Delete", "Sessions", &[d, d], Some(Message::DeleteSession));
