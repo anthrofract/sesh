@@ -152,18 +152,6 @@ impl Project {
         format!("{}/{workspace}", self.name)
     }
 
-    /// Each workspace's id with its working-copy description, as of the last jj command run in it.
-    pub fn descriptions(&self) -> Result<Vec<(String, String)>> {
-        let descriptions = jj::descriptions(&self.default_workspace_path())?;
-        Ok(descriptions
-            .into_iter()
-            .map(|(workspace, description)| {
-                let workspace = workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE);
-                (self.workspace_id(workspace), description)
-            })
-            .collect())
-    }
-
     pub fn workspace_path(&self, name: &str) -> Result<PathBuf> {
         if !self.has_workspace(name) {
             bail!("project {} has no workspace {name}", self.name);

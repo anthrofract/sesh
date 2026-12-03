@@ -11,7 +11,7 @@ use std::{iter, path::Path};
 const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 const FUZZY_HIGHLIGHT_COLOR: Color = Color::Rgb(0xC9, 0x8E, 0x56);
 const HELP_COLUMN_GAP: usize = 4;
-const WORKSPACE_WIDTH: usize = 30;
+const WORKSPACE_WIDTH: usize = 25;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
     let paragraph = model.panel.as_ref().and_then(panel_text).map(|text| {
@@ -218,13 +218,9 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                     "○".into()
                 };
                 let title = model.running.get(&id).cloned().flatten();
-                let description = model.descriptions.get(&id).cloned();
                 let label = fit(&id, WORKSPACE_WIDTH);
                 let label = if current { label.bold() } else { label.into() };
                 let mut spans = vec!["      ".into(), dot, " ".into(), label];
-                if let Some(description) = description {
-                    spans.extend(["  ".into(), description.green()]);
-                }
                 if let Some(title) = title {
                     spans.extend(["  ".into(), title.magenta()]);
                 }
