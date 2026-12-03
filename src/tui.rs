@@ -18,7 +18,6 @@ use ratatui::{
         self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
     },
     layout::{Position, Rect},
-    style::Style,
     widgets::ListState,
 };
 use ratatui_textarea::{CursorMove, TextArea};
@@ -77,7 +76,6 @@ impl Input {
     fn new(prompt: String, text: &str, action: InputAction) -> Self {
         let mut textarea = TextArea::new(vec![text.to_owned()]);
         textarea.move_cursor(CursorMove::End);
-        textarea.set_cursor_line_style(Style::default());
         Self {
             prompt,
             textarea,

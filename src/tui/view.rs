@@ -20,14 +20,19 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
             .block(panel_block())
             .wrap(Wrap { trim: false })
     });
-    let picker_rows = match &model.panel {
-        Some(Panel::Input(input)) => picker_rows(input, frame.area().height),
-        _ => 0,
+    let (picker_rows, input_lines) = match &model.panel {
+        Some(Panel::Input(input)) => (
+            picker_rows(input, frame.area().height),
+            input_lines(input, frame.area().width),
+        ),
+        _ => (0, Vec::new()),
     };
     // A blank line below the panel's content and top border.
     let panel_height = match (&model.panel, &paragraph) {
-        // The input line, plus the candidates and a divider when there are any.
-        (Some(Panel::Input(_)), _) => 3 + picker_rows + u16::from(picker_rows > 0),
+        // The text field, plus the candidates and a divider when there are any.
+        (Some(Panel::Input(_)), _) => {
+            2 + input_lines.len() as u16 + picker_rows + u16::from(picker_rows > 0)
+        }
         (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
         _ => 0,
     };
@@ -46,7 +51,7 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
         frame.render_widget(paragraph, panel_area);
     }
     if let Some(Panel::Input(input)) = &model.panel {
-        render_input(input, picker_rows, frame, panel_area);
+        render_input(input, picker_rows, input_lines, frame, panel_area);
     }
 }
 
@@ -73,13 +78,39 @@ fn picker_rows(input: &Input, screen_height: u16) -> u16 {
     })
 }
 
-/// The picker's candidates and a divider, if any, then the prompt in bold blue and the text field.
-fn render_input(input: &Input, picker_rows: u16, frame: &mut Frame, area: Rect) {
+/// The prompt in bold blue, then the text with the cursor as a reversed cell, wrapped at any
+/// character to rows of `width` and indented one column like the other panels.
+fn input_lines(input: &Input, width: u16) -> Vec<Line<'static>> {
+    let text = &input.textarea.lines()[0];
+    let cursor = input.textarea.cursor().1;
+    let end = (cursor == text.chars().count()).then_some(' ');
+    let cells: Vec<_> = format!("{}: ", input.prompt)
+        .chars()
+        .map(|c| Span::from(c.to_string()).blue().bold())
+        .chain(text.chars().chain(end).enumerate().map(|(i, c)| {
+            let cell = Span::from(c.to_string());
+            if i == cursor { cell.reversed() } else { cell }
+        }))
+        .collect();
+    cells
+        .chunks(usize::from(width.saturating_sub(1)).max(1))
+        .map(|row| Line::from_iter(iter::once(" ".into()).chain(row.iter().cloned())))
+        .collect()
+}
+
+/// The picker's candidates and a divider, if any, then the prompt and text.
+fn render_input(
+    input: &Input,
+    picker_rows: u16,
+    lines: Vec<Line<'static>>,
+    frame: &mut Frame,
+    area: Rect,
+) {
     let block = panel_block();
-    let [candidates_area, divider_area, line] = Layout::vertical([
+    let [candidates_area, divider_area, input_area] = Layout::vertical([
         Constraint::Length(picker_rows),
         Constraint::Length(u16::from(picker_rows > 0)),
-        Constraint::Length(1),
+        Constraint::Length(lines.len() as u16),
     ])
     .areas(block.inner(area));
     frame.render_widget(block, area);
@@ -87,14 +118,7 @@ fn render_input(input: &Input, picker_rows: u16, frame: &mut Frame, area: Rect) 
         render_candidates(picker, frame, candidates_area);
         frame.render_widget(panel_block(), divider_area);
     }
-    let prompt = Line::from(format!(" {}: ", input.prompt)).blue().bold();
-    let [prompt_area, text_area] = Layout::horizontal([
-        Constraint::Length(prompt.width() as u16),
-        Constraint::Fill(1),
-    ])
-    .areas(line);
-    frame.render_widget(prompt, prompt_area);
-    frame.render_widget(&input.textarea, text_area);
+    frame.render_widget(Paragraph::new(lines), input_area);
 }
 
 /// The window of matches containing the selected one, with matched characters highlighted.
