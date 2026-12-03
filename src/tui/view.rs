@@ -11,6 +11,7 @@ use std::{iter, path::Path};
 const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 const FUZZY_HIGHLIGHT_COLOR: Color = Color::Rgb(0xC9, 0x8E, 0x56);
 const HELP_COLUMN_GAP: usize = 4;
+const WORKSPACE_WIDTH: usize = 30;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
     let paragraph = model.panel.as_ref().and_then(panel_text).map(|text| {
@@ -218,7 +219,8 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                 };
                 let title = model.running.get(&id).cloned().flatten();
                 let description = model.descriptions.get(&id).cloned();
-                let label = if current { id.bold() } else { id.into() };
+                let label = fit(&id, WORKSPACE_WIDTH);
+                let label = if current { label.bold() } else { label.into() };
                 let mut spans = vec!["      ".into(), dot, " ".into(), label];
                 if let Some(description) = description {
                     spans.extend(["  ".into(), description.green()]);
@@ -234,6 +236,16 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
 
 fn arrow(folded: bool) -> Span<'static> {
     if folded { "▸" } else { "▾" }.dark_gray()
+}
+
+/// Pads `text` to `width` characters, or truncates it with `…` as the last one.
+fn fit(text: &str, width: usize) -> String {
+    if text.chars().count() > width {
+        let kept: String = text.chars().take(width - 1).collect();
+        format!("{kept}…")
+    } else {
+        format!("{text:width$}")
+    }
 }
 
 pub(super) fn tilde(path: &Path, home: &Path) -> String {
