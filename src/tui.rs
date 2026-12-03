@@ -126,7 +126,7 @@ impl Model {
             descriptions: HashMap::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
-            folded_groups: HashSet::from([Group::Inactive]),
+            folded_groups: HashSet::new(),
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
