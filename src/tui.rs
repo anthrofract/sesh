@@ -58,37 +58,36 @@ struct Input {
     prompt: String,
     textarea: TextArea<'static>,
     picker: Option<Picker>,
-    action: InputAction,
+    on_submit: OnSubmit,
 }
 
-enum InputAction {
-    NewWorkspace { project: String },
-    CloneUrl { named: bool },
-    CloneRoot { url: String, named: bool },
-    CloneName { url: String, root: String },
-    DeleteProject { project: String },
-    DeleteSessions { project: String },
-    Find { open: bool },
-    Start { project: String, workspace: String },
-    NewStart { project: String },
-}
+/// Acts on an input's submitted value, returning a follow-up message, if any.
+type OnSubmit = Box<dyn FnOnce(&mut Model, String) -> Result<Option<Message>>>;
 
 impl Input {
-    fn new(prompt: String, text: &str, action: InputAction) -> Self {
+    fn new(
+        prompt: String,
+        text: &str,
+        on_submit: impl FnOnce(&mut Model, String) -> Result<Option<Message>> + 'static,
+    ) -> Self {
         let mut textarea = TextArea::new(vec![text.to_owned()]);
         textarea.move_cursor(CursorMove::End);
         Self {
             prompt,
             textarea,
             picker: None,
-            action,
+            on_submit: Box::new(on_submit),
         }
     }
 
-    fn picker(prompt: String, candidates: Vec<Candidate>, action: InputAction) -> Self {
+    fn picker(
+        prompt: String,
+        candidates: Vec<Candidate>,
+        on_submit: impl FnOnce(&mut Model, String) -> Result<Option<Message>> + 'static,
+    ) -> Self {
         Self {
             picker: Some(Picker::new(candidates)),
-            ..Self::new(prompt, "", action)
+            ..Self::new(prompt, "", on_submit)
         }
     }
 
@@ -448,112 +447,41 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         Message::NewNamed => {
             let project = model.selected_project()?;
             let prompt = format!("New in '{project}'");
-            model.ask(Input::new(
-                prompt,
-                "",
-                InputAction::NewWorkspace { project },
-            ));
+            model.ask(Input::new(prompt, "", move |model, name| {
+                new_workspace(model, project, Some(&name))
+            }));
         }
         Message::NewStart => {
             let project = model.selected_project()?;
             let prompt = format!("Prompt for new workspace in '{project}'");
-            model.ask(Input::new(prompt, "", InputAction::NewStart { project }));
+            model.ask(Input::new(prompt, "", move |model, prompt| {
+                let workspace = actions::new_workspace(model.projects.get_mut(&project)?, None)?;
+                start_session(model, project, workspace.name, Some(&prompt))
+            }));
         }
-        Message::Clone { named } => {
-            model.ask(Input::new(
-                "Clone URL".to_owned(),
-                "",
-                InputAction::CloneUrl { named },
-            ));
-        }
+        Message::Clone { named } => ask_clone_url(model, named),
         Message::Start => {
             let (project, workspace) = model.selected_workspace()?;
             return start_session(model, project, workspace, None);
         }
         Message::StartWithPrompt => {
             let (project, workspace) = model.selected_workspace()?;
-            let prompt = format!(
-                "Prompt for '{}'",
-                model.project(&project).workspace_id(&workspace)
-            );
+            let id = model.project(&project).workspace_id(&workspace);
             model.ask(Input::new(
-                prompt,
+                format!("Prompt for '{id}'"),
                 "",
-                InputAction::Start { project, workspace },
+                move |model, prompt| start_session(model, project, workspace, Some(&prompt)),
             ));
         }
         Message::SubmitInput => {
             if let Some(Panel::Input(input)) = model.panel.take()
                 && let Some(value) = input.value()
             {
-                return submit(model, value, input.action);
+                return (input.on_submit)(model, value);
             }
         }
         Message::Delete => return delete(model),
         Message::DeleteSession => return delete_session(model),
-    }
-    Ok(None)
-}
-
-/// Acts on the `value` submitted to an input.
-fn submit(model: &mut Model, value: String, action: InputAction) -> Result<Option<Message>> {
-    match action {
-        InputAction::NewWorkspace { project } => {
-            return new_workspace(model, project, Some(&value));
-        }
-        InputAction::NewStart { project } => {
-            let workspace = actions::new_workspace(model.projects.get_mut(&project)?, None)?;
-            return start_session(model, project, workspace.name, Some(&value));
-        }
-        InputAction::Start { project, workspace } => {
-            return start_session(model, project, workspace, Some(&value));
-        }
-        InputAction::CloneUrl { named } => {
-            let roots = model.projects.roots().iter().filter_map(|root| {
-                Some(Candidate {
-                    display: view::tilde(root, &model.home),
-                    value: root.file_name()?.to_str()?.to_owned(),
-                })
-            });
-            let action = InputAction::CloneRoot { url: value, named };
-            model.ask(Input::picker(
-                "Clone into".to_owned(),
-                roots.collect(),
-                action,
-            ));
-        }
-        InputAction::CloneRoot { url, named: false } => {
-            return clone_project(model, &value, &url, None);
-        }
-        InputAction::CloneRoot { url, named: true } => {
-            let name = repo_name(&url).to_owned();
-            let action = InputAction::CloneName { url, root: value };
-            model.ask(Input::new("Project name".to_owned(), &name, action));
-        }
-        InputAction::CloneName { url, root } => {
-            return clone_project(model, &root, &url, Some(&value));
-        }
-        InputAction::Find { open } => {
-            let row = model.workspace_row(&value);
-            model.build_rows(row);
-            return Ok(open.then_some(Message::Open));
-        }
-        InputAction::DeleteProject { project } if confirmed(&value) => {
-            actions::delete_project(&mut model.projects, &project)?;
-            let select = model
-                .rows
-                .iter()
-                .find(|row| matches!(row, Row::Project(name) if *name != project))
-                .cloned();
-            return Ok(model.done(format!("Deleted project '{project}'."), select));
-        }
-        InputAction::DeleteSessions { project } if confirmed(&value) => {
-            let count = actions::delete_sessions(model.projects.get(&project)?)?;
-            let sessions = if count == 1 { "session" } else { "sessions" };
-            let message = format!("Deleted {count} {sessions} in '{project}'.");
-            return Ok(model.done(message, None));
-        }
-        InputAction::DeleteProject { .. } | InputAction::DeleteSessions { .. } => {}
     }
     Ok(None)
 }
@@ -632,7 +560,11 @@ fn find(model: &mut Model, open: bool) {
     model.ask(Input::picker(
         prompt.to_owned(),
         candidates,
-        InputAction::Find { open },
+        move |model, id| {
+            let row = model.workspace_row(&id);
+            model.build_rows(row);
+            Ok(open.then_some(Message::Open))
+        },
     ));
 }
 
@@ -668,11 +600,18 @@ fn delete(model: &mut Model) -> Result<Option<Message>> {
         }
         Some(Row::Project(project)) => {
             let prompt = format!("Completely delete project '{project}' (y/yes)");
-            model.ask(Input::new(
-                prompt,
-                "",
-                InputAction::DeleteProject { project },
-            ));
+            model.ask(Input::new(prompt, "", move |model, answer| {
+                if !confirmed(&answer) {
+                    return Ok(None);
+                }
+                actions::delete_project(&mut model.projects, &project)?;
+                let select = model
+                    .rows
+                    .iter()
+                    .find(|row| matches!(row, Row::Project(name) if *name != project))
+                    .cloned();
+                Ok(model.done(format!("Deleted project '{project}'."), select))
+            }));
             Ok(None)
         }
         _ => bail!(invalid_selection()),
@@ -701,15 +640,52 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
             }
             let sessions = if count == 1 { "session" } else { "sessions" };
             let prompt = format!("Delete {count} {sessions} in '{project}' (y/yes)");
-            model.ask(Input::new(
-                prompt,
-                "",
-                InputAction::DeleteSessions { project },
-            ));
+            model.ask(Input::new(prompt, "", move |model, answer| {
+                if !confirmed(&answer) {
+                    return Ok(None);
+                }
+                let count = actions::delete_sessions(model.project(&project))?;
+                let sessions = if count == 1 { "session" } else { "sessions" };
+                let message = format!("Deleted {count} {sessions} in '{project}'.");
+                Ok(model.done(message, None))
+            }));
             Ok(None)
         }
         _ => bail!(invalid_selection()),
     }
+}
+
+/// Asks for the URL to clone, then the root to clone into, then the project name if `named`.
+fn ask_clone_url(model: &mut Model, named: bool) {
+    model.ask(Input::new("Clone URL".to_owned(), "", move |model, url| {
+        ask_clone_root(model, url, named);
+        Ok(None)
+    }));
+}
+
+fn ask_clone_root(model: &mut Model, url: String, named: bool) {
+    let roots = model.projects.roots().iter().filter_map(|root| {
+        Some(Candidate {
+            display: view::tilde(root, &model.home),
+            value: root.file_name()?.to_str()?.to_owned(),
+        })
+    });
+    model.ask(Input::picker(
+        "Clone into".to_owned(),
+        roots.collect(),
+        move |model, root| {
+            if !named {
+                return clone_project(model, &root, &url, None);
+            }
+            let name = repo_name(&url).to_owned();
+            model.ask(Input::new(
+                "Project name".to_owned(),
+                &name,
+                move |model, name| clone_project(model, &root, &url, Some(&name)),
+            ));
+            Ok(None)
+        },
+    ));
 }
 
 fn confirmed(answer: &str) -> bool {
