@@ -7,7 +7,7 @@ use crate::{
     actions,
     config::Config,
     error::UserError,
-    project::{Project, Projects, repo_name},
+    project::{DEFAULT_WORKSPACE, Project, Projects, repo_name},
     session,
 };
 use ansi_to_tui::IntoText;
@@ -651,7 +651,10 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                     format!("Deleted workspace '{id}'.")
                 };
                 model.panel = Some(Panel::Output(message));
-                model.select_after_load = Some(Row::Project(project));
+                model.select_after_load = Some(Row::Workspace {
+                    project,
+                    workspace: DEFAULT_WORKSPACE.to_owned(),
+                });
                 Some(Message::Refresh)
             }
             Some(Row::Project(project)) => {
