@@ -10,20 +10,15 @@ use crate::{
     project::{DEFAULT_WORKSPACE, Project, Projects, repo_name},
     session,
 };
-use ansi_to_tui::IntoText;
 use anyhow::{Context, Result, bail};
 use command_tree::{CommandTree, HelpGroup, Lookup};
 use picker::{Candidate, Picker};
 use ratatui::{
-    crossterm::{
-        event::{
-            self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
-        },
-        terminal::size,
+    crossterm::event::{
+        self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
     },
     layout::{Position, Rect},
     style::Style,
-    text::Text,
     widgets::ListState,
 };
 use ratatui_textarea::{CursorMove, TextArea};
@@ -51,8 +46,6 @@ struct Model {
     pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
     quit: bool,
-    /// `jj log` of the selected row, if it's a workspace.
-    log: Option<(Row, Text<'static>)>,
 }
 
 enum Panel {
@@ -140,7 +133,6 @@ impl Model {
             pending_keys: Vec::new(),
             panel: None,
             quit: false,
-            log: None,
         };
         model.load()?;
         Ok(model)
@@ -156,7 +148,6 @@ impl Model {
         self.running = sessions.running;
         self.session = sessions.current;
         self.build_rows(selected);
-        self.log = None;
         Ok(())
     }
 
@@ -249,31 +240,6 @@ impl Model {
     fn selected(&self) -> Option<&Row> {
         self.rows.get(self.cursor.selected()?)
     }
-
-    /// Runs `jj log` again whenever the selected row changes, and after `load` clears it.
-    fn sync_log(&mut self) {
-        let selected = self.selected().cloned();
-        if self.log.as_ref().map(|(row, _)| row) != selected.as_ref() {
-            self.log = selected.map(|row| {
-                let text = match &row {
-                    Row::Workspace { project, workspace } => {
-                        // Enough commits to fill the column, at one or more lines each.
-                        let limit = size().map_or(0, |(_, rows)| rows.into());
-                        let output = self.project(project).log(workspace, limit);
-                        ansi_text(output.unwrap_or_else(|err| format!("{err:#}")))
-                    }
-                    _ => Text::default(),
-                };
-                (row, text)
-            });
-        }
-    }
-}
-
-fn ansi_text(text: String) -> Text<'static> {
-    text.as_bytes()
-        .into_text()
-        .unwrap_or_else(|_| Text::from(text))
 }
 
 #[derive(Clone, Copy)]
@@ -307,7 +273,6 @@ pub fn run(config: Config, keys: Option<&str>) -> Result<()> {
     }
     let mut terminal = Terminal::new()?;
     while !model.quit {
-        model.sync_log();
         terminal.draw(|frame| view(&mut model, frame))?;
         let next = match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => message(&mut model, key),

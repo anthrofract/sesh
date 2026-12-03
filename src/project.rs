@@ -159,10 +159,6 @@ impl Project {
         Ok(self.path().join(name))
     }
 
-    pub fn log(&self, workspace: &str, limit: usize) -> Result<String> {
-        jj::log(&self.workspace_path(workspace)?, limit)
-    }
-
     /// Two random BIP39 words, such as `brave-oven`.
     pub fn unused_workspace_name(&self) -> String {
         let words = bip39::Language::English.word_list();

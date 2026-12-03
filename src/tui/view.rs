@@ -3,9 +3,8 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Style, Stylize},
-    symbols::line,
     text::{Line, Span, Text},
-    widgets::{Block, Borders, List, Padding, Paragraph, Wrap},
+    widgets::{Block, Borders, List, Paragraph, Wrap},
 };
 use std::{iter, path::Path};
 
@@ -16,24 +15,20 @@ const HELP_COLUMN_GAP: usize = 4;
 const WORKSPACE_WIDTH: usize = 25;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
-    let [log_area, right_area] =
-        Layout::horizontal([Constraint::Percentage(50); 2]).areas(frame.area());
-    // A gap between the divider and the right column.
-    let right_area = Block::new().padding(Padding::left(1)).inner(right_area);
     let paragraph = model.panel.as_ref().and_then(panel_text).map(|text| {
         Paragraph::new(text)
             .block(panel_block())
             .wrap(Wrap { trim: false })
     });
     let picker_rows = match &model.panel {
-        Some(Panel::Input(input)) => picker_rows(input, right_area.height),
+        Some(Panel::Input(input)) => picker_rows(input, frame.area().height),
         _ => 0,
     };
     // A blank line below the panel's content and top border.
     let panel_height = match (&model.panel, &paragraph) {
         // The input line, plus the candidates and a divider when there are any.
         (Some(Panel::Input(_)), _) => 3 + picker_rows + u16::from(picker_rows > 0),
-        (_, Some(paragraph)) => paragraph.line_count(right_area.width) as u16 + 1,
+        (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
         _ => 0,
     };
     let [header_area, _, list_area, panel_area] = Layout::vertical([
@@ -42,44 +37,23 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
         Constraint::Fill(1),
         Constraint::Length(panel_height),
     ])
-    .areas(right_area);
+    .areas(frame.area());
     frame.render_widget(header(model), header_area);
     let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
     model.list_area = list_area;
     frame.render_stateful_widget(list, list_area, &mut model.cursor);
-    let log = model
-        .log
-        .as_ref()
-        .map(|(_, text)| text.clone())
-        .unwrap_or_default();
-    let log_block = Block::new()
-        .borders(Borders::RIGHT)
-        .border_style(BORDER_COLOR)
-        .padding(Padding::right(1));
-    frame.render_widget(Paragraph::new(log).block(log_block), log_area);
     if let Some(paragraph) = paragraph {
         frame.render_widget(paragraph, panel_area);
     }
     if let Some(Panel::Input(input)) = &model.panel {
         render_input(input, picker_rows, frame, panel_area);
     }
-    // Joins the panel's top border to the divider, across the gap before the right column.
-    if panel_height > 0 {
-        let divider = log_area.right() - 1;
-        let junction = [
-            (divider, line::VERTICAL_RIGHT),
-            (divider + 1, line::HORIZONTAL),
-        ];
-        for (x, symbol) in junction {
-            frame.buffer_mut()[(x, panel_area.y)]
-                .set_symbol(symbol)
-                .set_fg(BORDER_COLOR);
-        }
-    }
 }
 
 fn panel_block() -> Block<'static> {
-    Block::new().borders(Borders::TOP).border_style(BORDER_COLOR)
+    Block::new()
+        .borders(Borders::TOP)
+        .border_style(BORDER_COLOR)
 }
 
 /// The text of every panel except an input, which `render_input` draws.
