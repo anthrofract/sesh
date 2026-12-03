@@ -11,6 +11,7 @@ use std::{iter, path::Path};
 
 const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 const FUZZY_HIGHLIGHT_COLOR: Color = Color::Rgb(0xC9, 0x8E, 0x56);
+const BORDER_COLOR: Color = Color::DarkGray;
 const HELP_COLUMN_GAP: usize = 4;
 const WORKSPACE_WIDTH: usize = 25;
 
@@ -53,7 +54,7 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
         .unwrap_or_default();
     let log_block = Block::new()
         .borders(Borders::RIGHT)
-        .border_style(Color::Blue)
+        .border_style(BORDER_COLOR)
         .padding(Padding::right(1));
     frame.render_widget(Paragraph::new(log).block(log_block), log_area);
     if let Some(paragraph) = paragraph {
@@ -72,13 +73,13 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
         for (x, symbol) in junction {
             frame.buffer_mut()[(x, panel_area.y)]
                 .set_symbol(symbol)
-                .set_fg(Color::Blue);
+                .set_fg(BORDER_COLOR);
         }
     }
 }
 
 fn panel_block() -> Block<'static> {
-    Block::new().borders(Borders::TOP).border_style(Color::Blue)
+    Block::new().borders(Borders::TOP).border_style(BORDER_COLOR)
 }
 
 /// The text of every panel except an input, which `render_input` draws.
