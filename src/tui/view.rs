@@ -255,7 +255,10 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                 } else {
                     "○".into()
                 };
-                let title = model.running.get(&id).cloned().flatten();
+                let title = model
+                    .running
+                    .get(&id)
+                    .and_then(|session| session.title.clone());
                 let label = format!("{id:width$}");
                 let label = if current { label.bold() } else { label.into() };
                 let mut spans = vec!["      ".into(), dot, " ".into(), label];

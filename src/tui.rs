@@ -8,7 +8,7 @@ use crate::{
     config::Config,
     error::UserError,
     project::{DEFAULT_WORKSPACE, Project, Projects, repo_name},
-    session,
+    session::{self, Session},
 };
 use anyhow::{Context, Result, bail};
 use command_tree::{CommandTree, HelpGroup, Lookup};
@@ -22,9 +22,11 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea};
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     env, iter,
     path::PathBuf,
+    time::SystemTime,
 };
 use terminal::Terminal;
 use view::view;
@@ -32,7 +34,8 @@ use view::view;
 struct Model {
     config: Config,
     projects: Projects,
-    running: HashMap<String, Option<String>>,
+    running: HashMap<String, Session>,
+    last_operations: HashMap<String, SystemTime>,
     rows: Vec<Row>,
     folded: HashSet<String>,
     folded_groups: HashSet<Group>,
@@ -119,6 +122,7 @@ impl Model {
             config,
             projects: Projects::default(),
             running: HashMap::new(),
+            last_operations: HashMap::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
             folded_groups: HashSet::new(),
@@ -145,6 +149,12 @@ impl Model {
         let sessions = session::sessions(&self.projects)?;
         self.running = sessions.running;
         self.session = sessions.current;
+        self.last_operations = self
+            .projects
+            .list()
+            .iter()
+            .filter_map(|project| Some((project.name().to_owned(), project.last_operation()?)))
+            .collect();
         self.build_rows(selected);
         Ok(())
     }
@@ -209,12 +219,29 @@ impl Model {
     }
 
     fn groups(&self) -> [(Group, Vec<&Project>); 2] {
-        let (active, inactive): (Vec<_>, Vec<_>) = self
+        let (mut active, mut inactive): (Vec<_>, Vec<_>) = self
             .projects
             .list()
             .iter()
             .partition(|project| self.group(project) == Group::Active);
+        for projects in [&mut active, &mut inactive] {
+            projects.sort_by_cached_key(|project| {
+                Reverse((
+                    self.last_attached(project),
+                    self.last_operations.get(project.name()),
+                ))
+            });
+        }
         [(Group::Active, active), (Group::Inactive, inactive)]
+    }
+
+    fn last_attached(&self, project: &Project) -> Option<u64> {
+        project
+            .workspaces()
+            .iter()
+            .filter_map(|workspace| self.running.get(&project.workspace_id(workspace)))
+            .map(|session| session.last_attached)
+            .max()
     }
 
     fn group(&self, project: &Project) -> Group {

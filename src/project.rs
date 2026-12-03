@@ -4,6 +4,7 @@ use rand::seq::IndexedRandom;
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 pub const DEFAULT_WORKSPACE: &str = "default";
@@ -157,6 +158,10 @@ impl Project {
             bail!("project {} has no workspace {name}", self.name);
         }
         Ok(self.path().join(name))
+    }
+
+    pub fn last_operation(&self) -> Option<SystemTime> {
+        jj::last_operation(&self.default_workspace_path())
     }
 
     /// Two random BIP39 words, such as `brave-oven`.

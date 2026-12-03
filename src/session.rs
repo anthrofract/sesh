@@ -66,17 +66,24 @@ pub fn close_all(project: &Project) -> Result<usize> {
 }
 
 pub struct Sessions {
-    /// Workspace ids of the running sessions, with the title of each one's agent pane.
-    pub running: HashMap<String, Option<String>>,
+    pub running: HashMap<String, Session>,
     /// The workspace id of the session sesh runs in, or tmux's name for it if it belongs to no
     /// workspace. Empty outside tmux.
     pub current: String,
 }
 
+pub struct Session {
+    /// The title of the agent pane, if there is one.
+    pub title: Option<String>,
+    /// Unix time the session was last attached, or 0 if it never was.
+    pub last_attached: u64,
+}
+
 /// Asks tmux once, since the TUI does this on every refresh. Without a tmux server, `list-panes`
 /// fails and prints nothing, so there are no sessions.
 pub fn sessions(projects: &Projects) -> Result<Sessions> {
-    let format = "#{session_id}\t#{session_name}\t#{@sesh-agent}\t#{pane_title}";
+    let format =
+        "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{@sesh-agent}\t#{pane_title}";
     let output = Command::new("tmux")
         .args(["list-panes", "-a", "-F", format])
         .output()
@@ -85,8 +92,9 @@ pub fn sessions(projects: &Projects) -> Result<Sessions> {
     let panes: Vec<_> = output
         .lines()
         .filter_map(|line| {
-            let mut fields = line.splitn(4, '\t');
+            let mut fields = line.splitn(5, '\t');
             Some((
+                fields.next()?,
                 fields.next()?,
                 fields.next()?,
                 fields.next()?,
@@ -94,14 +102,17 @@ pub fn sessions(projects: &Projects) -> Result<Sessions> {
             ))
         })
         .collect();
-    let titles = panes.iter().fold(
-        HashMap::<&str, Option<&str>>::new(),
-        |mut titles, (_, session, agent, title)| {
-            let entry = titles.entry(session).or_default();
+    let mut sessions = panes.iter().fold(
+        HashMap::<&str, Session>::new(),
+        |mut sessions, (_, session, last_attached, agent, title)| {
+            let entry = sessions.entry(session).or_insert_with(|| Session {
+                title: None,
+                last_attached: last_attached.parse().unwrap_or(0),
+            });
             if *agent == "1" {
-                *entry = Some(title);
+                entry.title = Some((*title).to_owned());
             }
-            titles
+            sessions
         },
     );
     let current_id = current_id();
@@ -110,16 +121,14 @@ pub fn sessions(projects: &Projects) -> Result<Sessions> {
         .find(|(id, ..)| Some(*id) == current_id.as_deref())
         .map(|(_, session, ..)| workspace_id(projects, session))
         .unwrap_or_default();
-    let running = projects
-        .list()
-        .iter()
-        .flat_map(|project| {
-            project.workspaces().iter().filter_map(|workspace| {
-                let title = titles.get(name(project, workspace).as_str())?;
-                Some((project.workspace_id(workspace), title.map(str::to_owned)))
-            })
-        })
-        .collect();
+    let mut running = HashMap::new();
+    for project in projects.list() {
+        for workspace in project.workspaces() {
+            if let Some(session) = sessions.remove(name(project, workspace).as_str()) {
+                running.insert(project.workspace_id(workspace), session);
+            }
+        }
+    }
     Ok(Sessions { running, current })
 }
 

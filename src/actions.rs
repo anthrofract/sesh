@@ -4,7 +4,7 @@ use crate::{
     config::{Pane, Window},
     error::UserError,
     project::{Project, Projects},
-    session,
+    session::{self, Session},
 };
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -19,7 +19,7 @@ pub struct ProjectInfo {
 }
 
 impl ProjectInfo {
-    fn new(project: &Project, running: &HashMap<String, Option<String>>) -> Result<Self> {
+    fn new(project: &Project, running: &HashMap<String, Session>) -> Result<Self> {
         Ok(Self {
             name: project.name().to_owned(),
             root: project.root().to_owned(),

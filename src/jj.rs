@@ -1,9 +1,17 @@
 use crate::command::run_captured;
 use anyhow::Result;
-use std::{path::Path, process::Command};
+use std::{fs, path::Path, process::Command, time::SystemTime};
 
 pub fn is_workspace(dir: &Path) -> bool {
     dir.join(".jj").is_dir()
+}
+
+/// When jj last recorded an operation, from when it last replaced the op heads of the repo in
+/// `default_workspace`.
+pub fn last_operation(default_workspace: &Path) -> Option<SystemTime> {
+    fs::metadata(default_workspace.join(".jj/repo/op_heads/heads"))
+        .and_then(|metadata| metadata.modified())
+        .ok()
 }
 
 /// `repo` is any workspace of the repo.
