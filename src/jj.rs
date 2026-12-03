@@ -40,6 +40,18 @@ pub fn clone(url: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Colored. Without snapshotting, `@` is as of the last jj command run in `workspace`.
+pub fn log(workspace: &Path, limit: usize) -> Result<String> {
+    run_captured(jj(workspace).args([
+        "log",
+        "--color=always",
+        "--no-pager",
+        "--ignore-working-copy",
+        "--limit",
+        &limit.to_string(),
+    ]))
+}
+
 fn jj(repo: &Path) -> Command {
     let mut command = Command::new("jj");
     command.arg("-R").arg(repo);
