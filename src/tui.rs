@@ -70,6 +70,7 @@ enum InputAction {
     DeleteSessions { project: String },
     Find { open: bool },
     Start { project: String, workspace: String },
+    NewStart { project: String },
 }
 
 impl Input {
@@ -510,10 +511,10 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         },
         Message::NewStart => match model.selected().cloned() {
             Some(Row::Project(project) | Row::Workspace { project, .. }) => {
-                // Like `nn` then `ss`: the reload selects the new workspace for the prompt.
-                new_workspace(model, project, None)?;
-                model.load()?;
-                Some(Message::Start { prompt: true })
+                let prompt = format!("Prompt for new workspace in '{project}'");
+                let action = InputAction::NewStart { project };
+                model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
+                None
             }
             Some(Row::Group(_)) => bail!(invalid_selection()),
             None => None,
@@ -610,6 +611,16 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 }
                 (Some(prompt), InputAction::Start { project, workspace }) => {
                     start_session(model, &project, &workspace, Some(&prompt))?
+                }
+                (Some(prompt), InputAction::NewStart { project }) => {
+                    let workspace =
+                        actions::new_workspace(model.projects.get_mut(&project)?, None)?;
+                    let next = start_session(model, &project, &workspace.name, Some(&prompt))?;
+                    model.select_after_load = Some(Row::Workspace {
+                        project,
+                        workspace: workspace.name,
+                    });
+                    next
                 }
             },
             _ => None,
