@@ -12,7 +12,6 @@ const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
 const FUZZY_HIGHLIGHT_COLOR: Color = Color::Rgb(0xC9, 0x8E, 0x56);
 const BORDER_COLOR: Color = Color::DarkGray;
 const HELP_COLUMN_GAP: usize = 4;
-const WORKSPACE_WIDTH: usize = 25;
 
 pub fn view(model: &mut Model, frame: &mut Frame) {
     let paragraph = model.panel.as_ref().and_then(panel_text).map(|text| {
@@ -212,6 +211,18 @@ fn header(model: &Model) -> Line<'static> {
 }
 
 fn lines(model: &Model) -> Vec<Line<'static>> {
+    let width = model
+        .projects
+        .list()
+        .iter()
+        .flat_map(|project| {
+            project
+                .workspaces()
+                .iter()
+                .map(|workspace| project.workspace_id(workspace).chars().count())
+        })
+        .max()
+        .unwrap_or(0);
     model
         .rows
         .iter()
@@ -245,7 +256,7 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                     "○".into()
                 };
                 let title = model.running.get(&id).cloned().flatten();
-                let label = fit(&id, WORKSPACE_WIDTH);
+                let label = format!("{id:width$}");
                 let label = if current { label.bold() } else { label.into() };
                 let mut spans = vec!["      ".into(), dot, " ".into(), label];
                 if let Some(title) = title {
@@ -259,16 +270,6 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
 
 fn arrow(folded: bool) -> Span<'static> {
     if folded { "▸" } else { "▾" }.dark_gray()
-}
-
-/// Pads `text` to `width` characters, or truncates it with `…` as the last one.
-fn fit(text: &str, width: usize) -> String {
-    if text.chars().count() > width {
-        let kept: String = text.chars().take(width - 1).collect();
-        format!("{kept}…")
-    } else {
-        format!("{text:width$}")
-    }
 }
 
 pub(super) fn tilde(path: &Path, home: &Path) -> String {
