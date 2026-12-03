@@ -253,6 +253,7 @@ enum Message {
     Open,
     New,
     NewNamed,
+    NewStart,
     Clone { named: bool },
     SubmitInput,
     Delete,
@@ -505,6 +506,16 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
                 let action = InputAction::NewWorkspace { project };
                 model.panel = Some(Panel::Input(Box::new(Input::new(prompt, "", action))));
                 None
+            }
+            Some(Row::Group(_)) => bail!(invalid_selection()),
+            None => None,
+        },
+        Message::NewStart => match model.selected().cloned() {
+            Some(Row::Project(project) | Row::Workspace { project, .. }) => {
+                // Like `nn` then `ss`: the reload selects the new workspace for the prompt.
+                new_workspace(model, project, None)?;
+                model.load()?;
+                Some(Message::Start { prompt: true })
             }
             Some(Row::Group(_)) => bail!(invalid_selection()),
             None => None,

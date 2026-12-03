@@ -55,6 +55,12 @@ impl CommandTree {
             &[n, KeyCode::Char('N')],
             Some(Message::NewNamed),
         );
+        tree.bind(
+            "New",
+            "Random workspace, start with prompt",
+            &[n, s],
+            Some(Message::NewStart),
+        );
         tree.bind("Commands", "Clone", &[c], None);
         tree.bind(
             "Clone",
