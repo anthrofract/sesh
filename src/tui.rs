@@ -304,6 +304,19 @@ impl Model {
         self.panel = Some(Panel::Input(Box::new(input)));
     }
 
+    /// Pastes into a plain text input, joining lines with spaces since the input holds 1 line
+    fn paste(&mut self, text: &str) {
+        if let Some(Panel::Input(input)) = &mut self.panel
+            && input.picker.is_none()
+        {
+            let lines: Vec<_> = text
+                .split(['\r', '\n'])
+                .filter(|line| !line.is_empty())
+                .collect();
+            input.textarea.insert_str(lines.join(" "));
+        }
+    }
+
     /// Shows `message`, then reloads, selecting `select` if given.
     fn done(&mut self, message: String, select: Option<Row>) -> Option<Message> {
         self.panel = Some(Panel::Output(message));
@@ -361,6 +374,10 @@ pub fn run(sesh: Sesh, keys: Option<&str>) -> Result<()> {
                     MouseEventKind::ScrollUp => Some(Message::MoveUp),
                     _ => None,
                 }
+            }
+            Event::Paste(text) => {
+                model.paste(&text);
+                None
             }
             _ => None,
         };
