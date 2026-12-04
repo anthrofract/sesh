@@ -32,9 +32,8 @@ pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Also removes its git worktree.
 pub fn forget_workspace(repo: &Path, name: &str) -> Result<()> {
-    run_captured(jj(repo).args(["workspace", "forget", name]))?;
+    run_captured(jj(repo).args(["--ignore-working-copy", "workspace", "forget", name]))?;
     Ok(())
 }
 
