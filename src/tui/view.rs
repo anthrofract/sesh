@@ -238,11 +238,13 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
             Row::Project(name) => {
                 let path = tilde(&model.project(name).path(), &model.home);
                 let folded = model.folded.contains(name);
+                let (dir, base) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
                 Line::from(vec![
                     "  ".into(),
                     arrow(folded),
                     " ".into(),
-                    path.dark_gray(),
+                    dir.to_owned().light_blue(),
+                    base.to_owned().light_blue().bold(),
                 ])
             }
             Row::Workspace { project, workspace } => {
