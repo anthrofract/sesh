@@ -13,7 +13,6 @@ pub const DEFAULT_WORKSPACE: &str = "default";
 pub struct Projects {
     /// Configured roots that exist.
     roots: Vec<PathBuf>,
-    /// Sorted by path.
     projects: Vec<Project>,
 }
 
@@ -22,7 +21,6 @@ pub struct Projects {
 pub struct Project {
     root: PathBuf,
     name: String,
-    /// Sorted, with `default` first.
     workspaces: Vec<String>,
 }
 
@@ -60,7 +58,6 @@ impl Projects {
                 });
             }
         }
-        projects.sort_by_key(Project::path);
         Ok(Self { roots, projects })
     }
 
@@ -88,11 +85,10 @@ impl Projects {
             .map_err(|err| UserError(format!("Failed to clone '{url}'.\n{err}")))?;
         self.projects.push(Project {
             root,
-            name: name.clone(),
+            name,
             workspaces: vec![DEFAULT_WORKSPACE.to_owned()],
         });
-        self.projects.sort_by_key(Project::path);
-        self.get(&name)
+        Ok(self.projects.last().expect("the project was just added"))
     }
 
     pub fn get(&self, name: &str) -> Result<&Project> {
@@ -148,6 +144,13 @@ impl Project {
         &self.workspaces
     }
 
+    /// `default` first, then by name, without changing the stored order
+    pub fn sorted_workspaces(&self) -> Vec<&str> {
+        let mut workspaces: Vec<&str> = self.workspaces.iter().map(String::as_str).collect();
+        workspaces.sort_by_key(|workspace| (*workspace != DEFAULT_WORKSPACE, *workspace));
+        workspaces
+    }
+
     /// `<project>/<workspace>`, unique across all projects.
     pub fn workspace_id(&self, workspace: &str) -> String {
         format!("{}/{workspace}", self.name)
@@ -195,7 +198,6 @@ impl Project {
             &self.path().join(name),
         )?;
         self.workspaces.push(name.to_owned());
-        sort_workspaces(&mut self.workspaces);
         Ok(())
     }
 
@@ -228,17 +230,7 @@ fn discover_workspaces(dir: &Path) -> Result<Vec<String>> {
             workspaces.push(dir_name(&path)?);
         }
     }
-    sort_workspaces(&mut workspaces);
     Ok(workspaces)
-}
-
-/// `default` first, then by name.
-fn sort_workspaces(workspaces: &mut [String]) {
-    workspaces.sort_by(|a, b| {
-        (a != DEFAULT_WORKSPACE)
-            .cmp(&(b != DEFAULT_WORKSPACE))
-            .then_with(|| a.cmp(b))
-    });
 }
 
 /// `hashi` for `git@github.com:org/hashi.git`.
@@ -296,16 +288,12 @@ mod tests {
 
         let projects = Projects::discover(&[root.path().to_path_buf()]).unwrap();
 
-        let found: Vec<(&str, Vec<&str>)> = projects
+        let mut found: Vec<(&str, Vec<&str>)> = projects
             .list()
             .iter()
-            .map(|project| {
-                (
-                    project.name(),
-                    project.workspaces().iter().map(String::as_str).collect(),
-                )
-            })
+            .map(|project| (project.name(), project.sorted_workspaces()))
             .collect();
+        found.sort();
         assert_eq!(
             found,
             [

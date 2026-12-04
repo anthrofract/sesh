@@ -25,8 +25,8 @@ impl ProjectInfo {
             root: project.root().to_owned(),
             path: project.path(),
             workspaces: project
-                .workspaces()
-                .iter()
+                .sorted_workspaces()
+                .into_iter()
                 .map(|workspace| {
                     let id = project.workspace_id(workspace);
                     WorkspaceInfo::new(project, workspace, running.contains_key(&id))
@@ -82,13 +82,17 @@ impl Sesh {
         Ok(())
     }
 
+    /// Projects by path, each with its workspaces in [`Project::sorted_workspaces`] order
     pub fn list(&self) -> Result<Vec<ProjectInfo>> {
         let running = self.sessions()?.running;
-        self.projects
+        let mut projects = self
+            .projects
             .list()
             .iter()
             .map(|project| ProjectInfo::new(project, &running))
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        projects.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(projects)
     }
 
     pub fn sessions(&self) -> Result<Sessions> {

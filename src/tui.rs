@@ -204,18 +204,20 @@ impl Model {
     fn project_rows(&self, project: &Project) -> Vec<Row> {
         let name = project.name();
         let workspaces = if self.folded.contains(name) {
-            &[]
+            Vec::new()
         } else {
-            project.workspaces()
+            project.sorted_workspaces()
         };
         iter::once(Row::Project(name.to_owned()))
-            .chain(workspaces.iter().map(|workspace| Row::Workspace {
+            .chain(workspaces.into_iter().map(|workspace| Row::Workspace {
                 project: name.to_owned(),
-                workspace: workspace.clone(),
+                workspace: workspace.to_owned(),
             }))
             .collect()
     }
 
+    /// Each group's projects, most recently attached first, then most recent jj operation, then
+    /// by path
     fn groups(&self) -> [(Group, Vec<&Project>); 2] {
         let (mut active, mut inactive): (Vec<_>, Vec<_>) = self
             .sesh
@@ -225,10 +227,13 @@ impl Model {
             .partition(|project| self.group(project) == Group::Active);
         for projects in [&mut active, &mut inactive] {
             projects.sort_by_cached_key(|project| {
-                Reverse((
-                    self.last_attached(project),
-                    self.last_operations.get(project.name()),
-                ))
+                (
+                    Reverse((
+                        self.last_attached(project),
+                        self.last_operations.get(project.name()),
+                    )),
+                    project.path(),
+                )
             });
         }
         [(Group::Active, active), (Group::Inactive, inactive)]
@@ -572,7 +577,7 @@ fn find(model: &mut Model, open: bool) {
         .into_iter()
         .flat_map(|(_, projects)| projects)
         .flat_map(|project| {
-            project.workspaces().iter().map(|workspace| {
+            project.sorted_workspaces().into_iter().map(|workspace| {
                 let id = project.workspace_id(workspace);
                 Candidate {
                     display: id.clone(),
