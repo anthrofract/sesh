@@ -219,8 +219,10 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
             project
                 .workspaces()
                 .iter()
-                .map(|workspace| project.workspace_id(workspace).chars().count())
+                .map(|workspace| project.workspace_id(workspace))
         })
+        .filter(|id| model.running.contains_key(id))
+        .map(|id| id.chars().count())
         .max()
         .unwrap_or(0);
     model
