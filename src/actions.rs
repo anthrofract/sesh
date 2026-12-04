@@ -114,6 +114,6 @@ pub fn clone(
     url: &str,
     name: Option<&str>,
 ) -> Result<ProjectInfo> {
-    // A freshly cloned project has no sessions yet.
+    // A freshly cloned project has no sessions yet
     ProjectInfo::new(projects.clone_project(root, url, name)?, &HashMap::new())
 }

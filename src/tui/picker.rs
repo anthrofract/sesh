@@ -53,7 +53,7 @@ impl Picker {
                 ))
             })
             .collect();
-        // Reversing a stable sort keeps ties in list order, going up from the input line.
+        // Reversing a stable sort keeps ties in list order, going up from the input line
         scored.sort_by_key(|(score, _)| Reverse(*score));
         self.matches = scored.into_iter().rev().map(|(_, m)| m).collect();
         self.selected = self.matches.len().saturating_sub(1);

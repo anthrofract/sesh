@@ -26,9 +26,9 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
         ),
         _ => (0, Vec::new()),
     };
-    // A blank line below the panel's content and top border.
+    // A blank line below the panel's content and top border
     let panel_height = match (&model.panel, &paragraph) {
-        // The text field, plus the candidates and a divider when there are any.
+        // The text field, plus the candidates and a divider when there are any
         (Some(Panel::Input(_)), _) => {
             2 + input_lines.len() as u16 + picker_rows + u16::from(picker_rows > 0)
         }

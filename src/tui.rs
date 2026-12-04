@@ -334,6 +334,8 @@ enum Message {
 /// Replays `keys` as key presses before the first draw, such as `o` to find and open a workspace.
 pub fn run(config: Config, keys: Option<&str>) -> Result<()> {
     let mut model = Model::new(config)?;
+    // Run in the home dir, so deleting a workspace can't remove the cwd
+    env::set_current_dir(&model.home).context("could not change to the home directory")?;
     for key in keys.into_iter().flat_map(str::chars) {
         let next = message(&mut model, KeyEvent::from(KeyCode::Char(key)));
         handle(&mut model, next)?;

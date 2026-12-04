@@ -220,7 +220,7 @@ fn create(name: &str, dir: &Path, windows: &[Window], prompt: Option<&str>) -> R
                 args.extend(["-e", env]);
             }
             let id = tmux(&args)?.trim().to_owned();
-            // `new-session -e` sets the variable for the whole session, not just this pane.
+            // `new-session -e` sets the variable for the whole session, not just this pane
             if index == 0 && !split && env.is_some() {
                 tmux(&[
                     "set-environment",
