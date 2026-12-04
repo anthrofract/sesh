@@ -1,7 +1,7 @@
 use std::fmt;
 
-/// An error the user caused and can fix, such as deleting the default workspace. The TUI shows
-/// these in its panel; any other error exits.
+/// An error the TUI shows in its panel, such as invalid input or a failed jj or tmux command. Any
+/// other error exits.
 #[derive(Debug)]
 pub struct UserError(pub String);
 

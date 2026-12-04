@@ -1,7 +1,7 @@
 //! The tmux session of each workspace.
 
 use crate::{
-    command::run_captured,
+    command::{output, run_captured},
     config::{Pane, Window},
     error::UserError,
     project::{Project, Projects},
@@ -84,10 +84,7 @@ pub struct Session {
 pub fn sessions(projects: &Projects) -> Result<Sessions> {
     let format =
         "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{@sesh-agent}\t#{pane_title}";
-    let output = Command::new("tmux")
-        .args(["list-panes", "-a", "-F", format])
-        .output()
-        .context("failed to run tmux")?;
+    let output = output(Command::new("tmux").args(["list-panes", "-a", "-F", format]))?;
     let output = String::from_utf8_lossy(&output.stdout);
     let panes: Vec<_> = output
         .lines()
@@ -195,10 +192,7 @@ fn target(name: &str) -> String {
 
 /// No running server means no sessions.
 fn exists(name: &str) -> Result<bool> {
-    let output = Command::new("tmux")
-        .args(["has-session", "-t", &target(name)])
-        .output()
-        .context("failed to run tmux")?;
+    let output = output(Command::new("tmux").args(["has-session", "-t", &target(name)]))?;
     Ok(output.status.success())
 }
 
