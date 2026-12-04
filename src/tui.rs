@@ -4,11 +4,10 @@ mod terminal;
 mod view;
 
 use crate::{
-    actions,
-    config::Config,
     error::UserError,
-    project::{DEFAULT_WORKSPACE, Project, Projects, repo_name},
-    session::{self, Session},
+    multiplexer::Session,
+    project::{DEFAULT_WORKSPACE, Project, repo_name},
+    sesh::Sesh,
 };
 use anyhow::{Context, Result, bail};
 use command_tree::{CommandTree, HelpGroup, Lookup};
@@ -32,8 +31,7 @@ use terminal::Terminal;
 use view::view;
 
 struct Model {
-    config: Config,
-    projects: Projects,
+    sesh: Sesh,
     running: HashMap<String, Session>,
     last_operations: HashMap<String, SystemTime>,
     rows: Vec<Row>,
@@ -117,10 +115,9 @@ enum Row {
 }
 
 impl Model {
-    fn new(config: Config) -> Result<Self> {
+    fn new(sesh: Sesh) -> Result<Self> {
         let mut model = Self {
-            config,
-            projects: Projects::default(),
+            sesh,
             running: HashMap::new(),
             last_operations: HashMap::new(),
             rows: Vec::new(),
@@ -141,16 +138,17 @@ impl Model {
     }
 
     fn load(&mut self) -> Result<()> {
+        self.sesh.load()?;
         let selected = self
             .select_after_load
             .take()
             .or_else(|| self.selected().cloned());
-        self.projects = Projects::discover(&self.config.roots)?;
-        let sessions = session::sessions(&self.projects)?;
+        let sessions = self.sesh.sessions()?;
         self.running = sessions.running;
         self.session = sessions.current;
         self.last_operations = self
-            .projects
+            .sesh
+            .projects()
             .list()
             .iter()
             .filter_map(|project| Some((project.name().to_owned(), project.last_operation()?)))
@@ -171,7 +169,7 @@ impl Model {
             _ => None,
         };
         if let Some(group) = project
-            .and_then(|project| self.projects.get(project).ok())
+            .and_then(|project| self.sesh.projects().get(project).ok())
             .map(|project| self.group(project))
         {
             self.folded_groups.remove(&group);
@@ -220,7 +218,8 @@ impl Model {
 
     fn groups(&self) -> [(Group, Vec<&Project>); 2] {
         let (mut active, mut inactive): (Vec<_>, Vec<_>) = self
-            .projects
+            .sesh
+            .projects()
             .list()
             .iter()
             .partition(|project| self.group(project) == Group::Active);
@@ -257,7 +256,8 @@ impl Model {
     }
 
     fn project(&self, name: &str) -> &Project {
-        self.projects
+        self.sesh
+            .projects()
             .get(name)
             .expect("rows are rebuilt whenever projects change")
     }
@@ -283,7 +283,7 @@ impl Model {
 
     /// The row of the workspace with session name `id`.
     fn workspace_row(&self, id: &str) -> Option<Row> {
-        self.projects.list().iter().find_map(|project| {
+        self.sesh.projects().list().iter().find_map(|project| {
             project
                 .workspaces()
                 .iter()
@@ -332,8 +332,8 @@ enum Message {
 }
 
 /// Replays `keys` as key presses before the first draw, such as `o` to find and open a workspace.
-pub fn run(config: Config, keys: Option<&str>) -> Result<()> {
-    let mut model = Model::new(config)?;
+pub fn run(sesh: Sesh, keys: Option<&str>) -> Result<()> {
+    let mut model = Model::new(sesh)?;
     // Run in the home dir, so deleting a workspace can't remove the cwd
     env::set_current_dir(&model.home).context("could not change to the home directory")?;
     for key in keys.into_iter().flat_map(str::chars) {
@@ -484,7 +484,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             let project = model.selected_project()?;
             let prompt = format!("Prompt for new workspace in '{project}'");
             model.ask(Input::new(prompt, "", move |model, prompt| {
-                let workspace = actions::new_workspace(model.projects.get_mut(&project)?, None)?;
+                let workspace = model.sesh.new_workspace(&project, None)?;
                 start_session(model, project, workspace.name, Some(&prompt))
             }));
         }
@@ -601,7 +601,7 @@ fn find(model: &mut Model, open: bool) {
 fn open(model: &mut Model) -> Result<Option<Message>> {
     match model.selected() {
         Some(Row::Workspace { project, workspace }) => {
-            actions::open(model.project(project), workspace, &model.config.windows)?;
+            model.sesh.open(project, workspace)?;
             Ok(Some(Message::Quit))
         }
         Some(Row::Project(_)) => Ok(None),
@@ -613,9 +613,8 @@ fn open(model: &mut Model) -> Result<Option<Message>> {
 fn delete(model: &mut Model) -> Result<Option<Message>> {
     match model.selected().cloned() {
         Some(Row::Workspace { project, workspace }) => {
-            let p = model.projects.get_mut(&project)?;
-            let killed = actions::delete_workspace(p, &workspace)?;
-            let id = p.workspace_id(&workspace);
+            let id = model.project(&project).workspace_id(&workspace);
+            let killed = model.sesh.delete_workspace(&project, &workspace)?;
             let message = if killed {
                 format!("Deleted workspace and session '{id}'.")
             } else {
@@ -633,7 +632,7 @@ fn delete(model: &mut Model) -> Result<Option<Message>> {
                 if !confirmed(&answer) {
                     return Ok(None);
                 }
-                actions::delete_project(&mut model.projects, &project)?;
+                model.sesh.delete_project(&project)?;
                 let select = model
                     .rows
                     .iter()
@@ -652,7 +651,7 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
     match model.selected().cloned() {
         Some(Row::Workspace { project, workspace }) => {
             let id = model.project(&project).workspace_id(&workspace);
-            if !actions::delete_session(model.project(&project), &workspace)? {
+            if !model.sesh.delete_session(&project, &workspace)? {
                 bail!(UserError(format!("No session for '{id}'.")));
             }
             Ok(model.done(format!("Deleted session '{id}'."), None))
@@ -673,7 +672,7 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
                 if !confirmed(&answer) {
                     return Ok(None);
                 }
-                let count = actions::delete_sessions(model.project(&project))?;
+                let count = model.sesh.delete_sessions(&project)?;
                 let sessions = if count == 1 { "session" } else { "sessions" };
                 let message = format!("Deleted {count} {sessions} in '{project}'.");
                 Ok(model.done(message, None))
@@ -693,7 +692,7 @@ fn ask_clone_url(model: &mut Model, named: bool) {
 }
 
 fn ask_clone_root(model: &mut Model, url: String, named: bool) {
-    let roots = model.projects.roots().iter().filter_map(|root| {
+    let roots = model.sesh.projects().roots().iter().filter_map(|root| {
         Some(Candidate {
             display: view::tilde(root, &model.home),
             value: root.file_name()?.to_str()?.to_owned(),
@@ -732,12 +731,7 @@ fn start_session(
     workspace: String,
     prompt: Option<&str>,
 ) -> Result<Option<Message>> {
-    let info = actions::start(
-        model.project(&project),
-        &workspace,
-        &model.config.windows,
-        prompt,
-    )?;
+    let info = model.sesh.start(&project, &workspace, prompt)?;
     let message = format!("Started session '{}'.", info.id);
     Ok(model.done(message, Some(Row::Workspace { project, workspace })))
 }
@@ -747,7 +741,7 @@ fn new_workspace(
     project: String,
     name: Option<&str>,
 ) -> Result<Option<Message>> {
-    let workspace = actions::new_workspace(model.projects.get_mut(&project)?, name)?;
+    let workspace = model.sesh.new_workspace(&project, name)?;
     let message = format!("Created workspace '{}'.", workspace.id);
     let select = Row::Workspace {
         project,
@@ -762,7 +756,7 @@ fn clone_project(
     url: &str,
     name: Option<&str>,
 ) -> Result<Option<Message>> {
-    let project = actions::clone(&mut model.projects, root, url, name)?;
+    let project = model.sesh.clone(root, url, name)?;
     let message = format!("Cloned project '{}'.", project.name);
     Ok(model.done(message, Some(Row::Project(project.name))))
 }

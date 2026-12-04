@@ -212,7 +212,8 @@ fn header(model: &Model) -> Line<'static> {
 
 fn lines(model: &Model) -> Vec<Line<'static>> {
     let width = model
-        .projects
+        .sesh
+        .projects()
         .list()
         .iter()
         .flat_map(|project| {
