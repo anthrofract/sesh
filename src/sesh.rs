@@ -118,7 +118,7 @@ impl Sesh {
         prompt: Option<&str>,
     ) -> Result<WorkspaceInfo> {
         let mut panes = self.window_layout.iter().flat_map(|window| &window.panes);
-        if prompt.is_some() && !panes.any(|pane| matches!(pane, Pane::Agent { .. })) {
+        if prompt.is_some() && !panes.any(Pane::is_agent) {
             bail!(UserError("No agent pane is configured.".to_owned()));
         }
         let project = self.projects.get(project)?;

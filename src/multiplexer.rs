@@ -4,21 +4,21 @@ mod rex;
 mod tmux;
 
 use crate::{
-    config::Window,
+    config::{Pane, Window},
     error::UserError,
     project::{Project, Projects},
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rex::Rex;
 use std::{collections::HashMap, path::Path};
 use tmux::Tmux;
 
-trait Backend: Sync {
+const PROMPT_VARIABLE: &str = "SESH_PROMPT";
+
+trait Backend {
     fn exists(&self, name: &str) -> Result<bool>;
 
-    /// Starts the session in the background. Types each pane's command into its shell, so quitting
-    /// the command leaves a shell, and gives the agent pane `prompt` in `SESH_PROMPT`. Focuses the
-    /// agent pane, or else the last pane.
+    /// Starts the session in the background, typing each pane's command into its shell
     fn create(
         &self,
         name: &str,
@@ -27,7 +27,6 @@ trait Backend: Sync {
         prompt: Option<&str>,
     ) -> Result<()>;
 
-    /// Attaches to the session instead when sesh runs outside the multiplexer
     fn switch(&self, name: &str) -> Result<()>;
 
     fn kill(&self, name: &str) -> Result<()>;
@@ -42,30 +41,29 @@ struct RawSession {
     session: Session,
 }
 
-#[derive(Clone, Copy)]
-pub struct Multiplexer(&'static dyn Backend);
+pub struct Multiplexer(Box<dyn Backend>);
 
-/// Outside a multiplexer, tmux, where `open` attaches to the session
+/// tmux, for running outside a multiplexer
 impl Default for Multiplexer {
     fn default() -> Self {
-        Self(&Tmux)
+        Self(Box::new(Tmux))
     }
 }
 
 impl Multiplexer {
-    /// Prefers rex when tmux runs inside it
-    pub fn detect() -> Option<Self> {
+    /// Detects the multiplexer sesh runs in
+    pub fn detect(shell: Option<String>) -> Option<Self> {
         if rex::inside() {
-            Some(Self(&Rex))
+            Some(Self(Box::new(Rex::new(shell))))
         } else if tmux::inside() {
-            Some(Self(&Tmux))
+            Some(Self(Box::new(Tmux)))
         } else {
             None
         }
     }
 
-    /// Starts the session from `windows` if it isn't running, then switches to it.
-    pub fn open(self, project: &Project, workspace: &str, windows: &[Window]) -> Result<()> {
+    /// Creates the session if it isn't running, then switches to it.
+    pub fn open(&self, project: &Project, workspace: &str, windows: &[Window]) -> Result<()> {
         let name = name(project, workspace);
         if !self.0.exists(&name)? {
             self.0
@@ -74,9 +72,9 @@ impl Multiplexer {
         self.0.switch(&name)
     }
 
-    /// Starts the session from `windows` in the background, giving the agent `prompt`.
+    /// Creates the session in the background, giving the agent `prompt`.
     pub fn start(
-        self,
+        &self,
         project: &Project,
         workspace: &str,
         windows: &[Window],
@@ -91,7 +89,7 @@ impl Multiplexer {
             .create(&name, &project.workspace_path(workspace)?, windows, prompt)
     }
 
-    pub fn close(self, project: &Project, workspace: &str) -> Result<bool> {
+    pub fn close(&self, project: &Project, workspace: &str) -> Result<bool> {
         let name = name(project, workspace);
         let running = self.0.exists(&name)?;
         if running {
@@ -101,7 +99,7 @@ impl Multiplexer {
     }
 
     /// Closes the session sesh runs in last, so the others still close.
-    pub fn close_all(self, project: &Project) -> Result<usize> {
+    pub fn close_all(&self, project: &Project) -> Result<usize> {
         let current = self
             .0
             .list()?
@@ -120,7 +118,7 @@ impl Multiplexer {
         Ok(closed.into_iter().filter(|closed| *closed).count())
     }
 
-    pub fn sessions(self, projects: &Projects) -> Result<Sessions> {
+    pub fn sessions(&self, projects: &Projects) -> Result<Sessions> {
         let mut current = String::new();
         let mut sessions = HashMap::new();
         for raw in self.0.list()? {
@@ -139,6 +137,25 @@ impl Multiplexer {
         }
         Ok(Sessions { running, current })
     }
+}
+
+/// What to type into `pane`'s shell
+fn command<'a>(pane: &'a Pane, prompt: Option<&str>) -> Option<&'a str> {
+    match (pane, prompt) {
+        (Pane::Shell { command }, _) => command.as_deref(),
+        (Pane::Agent { agent }, None) => Some(&agent.command),
+        (Pane::Agent { agent }, Some(_)) => Some(&agent.prompt_command),
+    }
+}
+
+/// The agent pane, or else the last pane
+fn focus<'a>(panes: &'a [(String, &Pane)]) -> Result<&'a str> {
+    panes
+        .iter()
+        .find(|(_, pane)| pane.is_agent())
+        .or(panes.last())
+        .map(|(id, _)| id.as_str())
+        .context("the layout has no panes")
 }
 
 pub struct Sessions {

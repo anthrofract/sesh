@@ -1,38 +1,231 @@
-use super::{Backend, RawSession};
-use crate::config::Window;
-use anyhow::Result;
-use std::{env, path::Path};
+use super::{Backend, PROMPT_VARIABLE, RawSession, Session, command, focus};
+use crate::{
+    command::run_captured,
+    config::{Pane, Window},
+};
+use anyhow::{Context, Result};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use std::{collections::HashMap, env, path::Path, process::Command};
 
-pub struct Rex;
+const AGENT_LABEL: &str = "sesh-agent";
+
+/// Lists all sessions in one process instead of one `rex api call` per session
+const LIST_SCRIPT: &str = include_str!("rex.lua");
+
+pub struct Rex {
+    shell: Option<String>,
+}
+
+impl Rex {
+    pub fn new(shell: Option<String>) -> Self {
+        Self { shell }
+    }
+
+    fn block(&self, pane: &Pane, dir: &str, prompt: Option<&str>) -> Value {
+        let mut options = Map::new();
+        options.insert("cwd".to_owned(), dir.into());
+        if let Some(shell) = &self.shell {
+            options.insert("shell".to_owned(), shell.as_str().into());
+        }
+        if let Some(prompt) = prompt.filter(|_| pane.is_agent()) {
+            options.insert("env".to_owned(), json!({ PROMPT_VARIABLE: prompt }));
+        }
+        let mut block = json!({
+            "flavor": "com.superlogical.terminal.shell",
+            "options": options,
+        });
+        if pane.is_agent() {
+            block["label"] = AGENT_LABEL.into();
+        }
+        json!({ "block": block })
+    }
+}
 
 impl Backend for Rex {
-    fn exists(&self, _name: &str) -> Result<bool> {
-        todo!()
+    fn exists(&self, name: &str) -> Result<bool> {
+        Ok(!session_ids(name)?.is_empty())
     }
 
     fn create(
         &self,
-        _name: &str,
-        _dir: &Path,
-        _windows: &[Window],
-        _prompt: Option<&str>,
+        name: &str,
+        dir: &Path,
+        windows: &[Window],
+        prompt: Option<&str>,
     ) -> Result<()> {
-        todo!()
+        let dir = dir.to_str().context("workspace path is not valid UTF-8")?;
+        let initial_windows = windows
+            .iter()
+            .map(|window| {
+                let blocks = window
+                    .panes
+                    .iter()
+                    .map(|pane| self.block(pane, dir, prompt));
+                json!({ "layout": columns(blocks) })
+            })
+            .collect::<Vec<_>>();
+        let created: Created = api(
+            "session.create",
+            &json!({ "label": name, "initial_windows": initial_windows }),
+        )?;
+        let panes: Vec<(String, &Pane)> = created
+            .initial_windows
+            .into_iter()
+            .flat_map(|window| window.block_ids)
+            .zip(windows.iter().flat_map(|window| &window.panes))
+            .collect();
+        for (id, pane) in &panes {
+            if let Some(command) = command(pane, prompt) {
+                let data = json!({ "data": format!("{command}\r") }).to_string();
+                rex(&[
+                    "block",
+                    "call",
+                    "-s",
+                    &created.session_id,
+                    "-b",
+                    id,
+                    "write",
+                    &data,
+                ])?;
+            }
+        }
+        let focus = json!({ "block_id": focus(&panes)? }).to_string();
+        rex(&[
+            "api",
+            "call",
+            "-s",
+            &created.session_id,
+            "session.focus_block",
+            &focus,
+        ])?;
+        Ok(())
     }
 
-    fn switch(&self, _name: &str) -> Result<()> {
-        todo!()
+    fn switch(&self, name: &str) -> Result<()> {
+        let session_id = session_ids(name)?
+            .into_iter()
+            .next()
+            .with_context(|| format!("no rex session named {name}"))?;
+        let block = env::var("REX_BLOCK").context("REX_BLOCK is not set")?;
+        let inspected: Inspected = parse(&rex(&["block", "inspect", &block, "--json"])?)?;
+        let client = inspected
+            .block
+            .owner
+            .context("no Rex app shows the terminal sesh runs in")?;
+        let session_id = format!("session_id={session_id}");
+        rex(&["-C", &client, "do", "session.select", &session_id])?;
+        Ok(())
     }
 
-    fn kill(&self, _name: &str) -> Result<()> {
-        todo!()
+    fn kill(&self, name: &str) -> Result<()> {
+        run_captured(Command::new("rex").arg("kill").args(session_ids(name)?))?;
+        Ok(())
     }
 
     fn list(&self) -> Result<Vec<RawSession>> {
-        todo!()
+        let output = rex(&[
+            "do",
+            "-e",
+            LIST_SCRIPT,
+            "--json",
+            &format!("agent={AGENT_LABEL}"),
+        ])?;
+        let sessions: HashMap<String, Listed> = parse(&output)?;
+        Ok(sessions
+            .into_values()
+            .map(|listed| RawSession {
+                name: listed.label,
+                current: listed.current,
+                session: Session {
+                    title: listed.title,
+                    last_attached: 0,
+                },
+            })
+            .collect())
     }
 }
 
 pub fn inside() -> bool {
     env::var_os("REX_BLOCK").is_some()
+}
+
+fn columns(mut blocks: impl ExactSizeIterator<Item = Value>) -> Value {
+    let first = blocks
+        .next()
+        .expect("config validation rejects windows without panes");
+    if blocks.len() == 0 {
+        return first;
+    }
+    json!({
+        "split": {
+            "direction": "horizontal",
+            "ratio": 1.0 / (blocks.len() + 1) as f64,
+            "before": first,
+            "after": columns(blocks),
+        }
+    })
+}
+
+/// Labels needn't be unique, so there can be several.
+fn session_ids(name: &str) -> Result<Vec<String>> {
+    let list: SessionList = api("session.list", &json!({}))?;
+    Ok(list
+        .sessions
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|session| session.label == name)
+        .map(|session| session.session_id)
+        .collect())
+}
+
+fn api<T: DeserializeOwned>(method: &str, args: &Value) -> Result<T> {
+    parse(&rex(&["api", "call", method, &args.to_string()])?)
+}
+
+fn rex(args: &[&str]) -> Result<String> {
+    run_captured(Command::new("rex").args(args))
+}
+
+fn parse<T: DeserializeOwned>(text: &str) -> Result<T> {
+    serde_json::from_str(text).context("rex printed unexpected JSON")
+}
+
+#[derive(Deserialize)]
+struct SessionList {
+    sessions: Option<Vec<ListedSession>>,
+}
+
+#[derive(Deserialize)]
+struct ListedSession {
+    session_id: String,
+    label: String,
+}
+
+#[derive(Deserialize)]
+struct Created {
+    session_id: String,
+    initial_windows: Vec<CreatedWindow>,
+}
+
+#[derive(Deserialize)]
+struct CreatedWindow {
+    block_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Inspected {
+    block: InspectedBlock,
+}
+
+#[derive(Deserialize)]
+struct InspectedBlock {
+    owner: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    label: String,
+    current: bool,
+    title: Option<String>,
 }

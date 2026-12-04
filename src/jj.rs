@@ -6,14 +6,6 @@ pub fn is_workspace(dir: &Path) -> bool {
     dir.join(".jj").is_dir()
 }
 
-/// When jj last recorded an operation, from when it last replaced the op heads of the repo in
-/// `default_workspace`.
-pub fn last_operation(default_workspace: &Path) -> Option<SystemTime> {
-    fs::metadata(default_workspace.join(".jj/repo/op_heads/heads"))
-        .and_then(|metadata| metadata.modified())
-        .ok()
-}
-
 /// `repo` is any workspace of the repo.
 pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
     // `workspace add` fails if the working copy of `repo` is stale
@@ -47,6 +39,14 @@ pub fn clone(url: &str, dir: &Path) -> Result<()> {
             .arg(dir),
     )?;
     Ok(())
+}
+
+/// When jj last recorded an operation, from when it last replaced the op heads of the repo in
+/// `default_workspace`.
+pub fn last_operation(default_workspace: &Path) -> Option<SystemTime> {
+    fs::metadata(default_workspace.join(".jj/repo/op_heads/heads"))
+        .and_then(|metadata| metadata.modified())
+        .ok()
 }
 
 fn jj(repo: &Path) -> Command {

@@ -85,12 +85,13 @@ enum CliCommand {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let detected = Multiplexer::detect();
     let config = Config::load()?;
+    let detected = Multiplexer::detect(config.shell);
+    let inside_multiplexer = detected.is_some();
     let sesh = Sesh::new(detected.unwrap_or_default(), config.roots, config.windows);
     match cli.command {
         Command::Tui { keys } => {
-            if detected.is_none() {
+            if !inside_multiplexer {
                 bail!("sesh tui must be run inside tmux or rex");
             }
             tui::run(sesh, keys.as_deref())

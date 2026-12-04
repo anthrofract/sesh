@@ -1,4 +1,4 @@
-use super::{Backend, RawSession, Session};
+use super::{Backend, PROMPT_VARIABLE, RawSession, Session, command, focus};
 use crate::{
     command::{output, run_captured},
     config::{Pane, Window},
@@ -6,7 +6,6 @@ use crate::{
 use anyhow::{Context, Result};
 use std::{collections::HashMap, env, os::unix::process::CommandExt, path::Path, process::Command};
 
-const PROMPT_VARIABLE: &str = "SESH_PROMPT";
 const AGENT_OPTION: &str = "@sesh-agent";
 
 pub struct Tmux;
@@ -31,9 +30,8 @@ impl Backend for Tmux {
         for (index, window) in windows.iter().enumerate() {
             let first = panes.len();
             for pane in &window.panes {
-                let agent = matches!(pane, Pane::Agent { .. });
                 let env = prompt
-                    .filter(|_| agent)
+                    .filter(|_| pane.is_agent())
                     .map(|prompt| format!("{PROMPT_VARIABLE}={prompt}"));
                 let split = panes.len() > first;
                 let mut args = match (index, panes.last()) {
@@ -63,24 +61,15 @@ impl Backend for Tmux {
             tmux(&["select-layout", "-t", &panes[first].0, "even-horizontal"])?;
         }
         for (id, pane) in &panes {
-            let command = match (pane, prompt) {
-                (Pane::Shell { command }, _) => command.as_ref(),
-                (Pane::Agent { agent }, None) => Some(&agent.command),
-                (Pane::Agent { agent }, Some(_)) => Some(&agent.prompt_command),
-            };
-            if let Some(command) = command {
+            if let Some(command) = command(pane, prompt) {
                 tmux(&["send-keys", "-t", id, "-l", command])?;
                 tmux(&["send-keys", "-t", id, "Enter"])?;
             }
-            if matches!(pane, Pane::Agent { .. }) {
+            if pane.is_agent() {
                 tmux(&["set-option", "-p", "-t", id, AGENT_OPTION, "1"])?;
             }
         }
-        let (focus, _) = panes
-            .iter()
-            .find(|(_, pane)| matches!(pane, Pane::Agent { .. }))
-            .or(panes.last())
-            .context("the layout has no panes")?;
+        let focus = focus(&panes)?;
         tmux(&["select-window", "-t", focus])?;
         tmux(&["select-pane", "-t", focus])?;
         Ok(())

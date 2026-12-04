@@ -12,6 +12,8 @@ pub struct Config {
     pub roots: Vec<PathBuf>,
     /// The layout of new sessions.
     pub windows: Vec<Window>,
+    /// The shell rex starts in each pane. Defaults to the login shell.
+    pub shell: Option<String>,
 }
 
 impl Default for Config {
@@ -21,6 +23,7 @@ impl Default for Config {
             windows: vec![Window {
                 panes: vec![Pane::Shell { command: None }],
             }],
+            shell: None,
         }
     }
 }
@@ -38,6 +41,12 @@ pub struct Window {
 pub enum Pane {
     Shell { command: Option<String> },
     Agent { agent: AgentPane },
+}
+
+impl Pane {
+    pub fn is_agent(&self) -> bool {
+        matches!(self, Self::Agent { .. })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,7 +77,7 @@ impl Config {
             .map(|root| expand_root(root, home))
             .collect::<Result<_>>()?;
         let panes = config.windows.iter().flat_map(|window| &window.panes);
-        let agents = panes.filter(|pane| matches!(pane, Pane::Agent { .. }));
+        let agents = panes.filter(|pane| pane.is_agent());
         if config.windows.is_empty() {
             bail!("windows must not be empty");
         }
