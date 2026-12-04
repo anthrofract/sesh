@@ -16,6 +16,8 @@ pub fn last_operation(default_workspace: &Path) -> Option<SystemTime> {
 
 /// `repo` is any workspace of the repo.
 pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
+    // `workspace add` fails if the working copy of `repo` is stale.
+    run_captured(jj(repo).args(["workspace", "update-stale"]))?;
     run_captured(
         jj(repo)
             .args([
