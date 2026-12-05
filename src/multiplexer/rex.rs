@@ -1,4 +1,4 @@
-use super::{Backend, PROMPT_VARIABLE, RawSession, Session, command, focus};
+use super::{Backend, PROMPT_VARIABLE, PanePosition, RawSession, Session, command, focus};
 use crate::{
     command::run_captured,
     config::{Pane, Window},
@@ -7,8 +7,6 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, env, path::Path, process::Command};
-
-const AGENT_LABEL: &str = "sesh-agent";
 
 /// Lists all sessions in one process instead of one `rex api call` per session
 const LIST_SCRIPT: &str = include_str!("rex.lua");
@@ -31,14 +29,12 @@ impl Rex {
         if let Some(prompt) = prompt.filter(|_| pane.is_agent()) {
             options.insert("env".to_owned(), json!({ PROMPT_VARIABLE: prompt }));
         }
-        let mut block = json!({
-            "flavor": "com.superlogical.terminal.shell",
-            "options": options,
-        });
-        if pane.is_agent() {
-            block["label"] = AGENT_LABEL.into();
-        }
-        json!({ "block": block })
+        json!({
+            "block": {
+                "flavor": "com.superlogical.terminal.shell",
+                "options": options,
+            }
+        })
     }
 }
 
@@ -123,14 +119,16 @@ impl Backend for Rex {
         Ok(())
     }
 
-    fn list(&self) -> Result<Vec<RawSession>> {
-        let output = rex(&[
-            "do",
-            "-e",
-            LIST_SCRIPT,
-            "--json",
-            &format!("agent={AGENT_LABEL}"),
-        ])?;
+    fn list(&self, agent: Option<PanePosition>) -> Result<Vec<RawSession>> {
+        let mut command = Command::new("rex");
+        command.args(["do", "-e", LIST_SCRIPT, "--json"]);
+        if let Some(PanePosition { window, pane }) = agent {
+            command.args([
+                format!("window={}", window + 1),
+                format!("pane={}", pane + 1),
+            ]);
+        }
+        let output = run_captured(&mut command)?;
         let sessions: HashMap<String, Listed> = parse(&output)?;
         Ok(sessions
             .into_values()

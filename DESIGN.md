@@ -74,7 +74,7 @@ panes = [
 
 The main agent feature is launching an agent such as omp in a pane of the session, optionally with an initial prompt that it starts processing immediately. A single command can create a workspace, open its session, and start the agent working on a task.
 
-sesh tracks agent status (idle, working, blocked, done, error) through OSC 7501, the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status). tmux records each pane's status and exposes it as pane formats, which sesh reads. This needs a tmux build with OSC 7501 support; tmux 3.8 lacks it. sesh tags the agent pane when it creates the session, so it can tell the agent apart from shells, majjit, and other programs: tmux with a pane option, rex with the block label `sesh-agent`.
+sesh tracks agent status (idle, working, blocked, done, error) through OSC 7501, the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status). tmux records each pane's status and exposes it as pane formats, which sesh reads. This needs a tmux build with OSC 7501 support; tmux 3.8 lacks it. sesh finds the agent pane by its place in the configured layout, the same way in tmux and rex, so it can tell the agent apart from shells, majjit, and other programs, and still finds it after it restarts in a new pane at the same place.
 
 ## TUI
 

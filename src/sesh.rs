@@ -96,7 +96,8 @@ impl Sesh {
     }
 
     pub fn sessions(&self) -> Result<Sessions> {
-        self.multiplexer.sessions(&self.projects)
+        self.multiplexer
+            .sessions(&self.projects, &self.window_layout)
     }
 
     pub fn new_workspace(

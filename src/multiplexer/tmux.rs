@@ -1,12 +1,10 @@
-use super::{Backend, PROMPT_VARIABLE, RawSession, Session, command, focus};
+use super::{Backend, PROMPT_VARIABLE, PanePosition, RawSession, Session, command, focus};
 use crate::{
     command::{output, run_captured},
     config::{Pane, Window},
 };
 use anyhow::{Context, Result};
 use std::{collections::HashMap, env, os::unix::process::CommandExt, path::Path, process::Command};
-
-const AGENT_OPTION: &str = "@sesh-agent";
 
 pub struct Tmux;
 
@@ -65,9 +63,6 @@ impl Backend for Tmux {
                 tmux(&["send-keys", "-t", id, "-l", command])?;
                 tmux(&["send-keys", "-t", id, "Enter"])?;
             }
-            if pane.is_agent() {
-                tmux(&["set-option", "-p", "-t", id, AGENT_OPTION, "1"])?;
-            }
         }
         let focus = focus(&panes)?;
         tmux(&["select-window", "-t", focus])?;
@@ -91,15 +86,19 @@ impl Backend for Tmux {
 
     /// Asks tmux once, since the TUI does this on every refresh. Without a tmux server,
     /// `list-panes` fails and prints nothing, so there are no sessions.
-    fn list(&self) -> Result<Vec<RawSession>> {
-        let format = "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{@sesh-agent}\t#{pane_title}";
+    fn list(&self, agent: Option<PanePosition>) -> Result<Vec<RawSession>> {
+        let format =
+            "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{window_id}\t#{pane_title}";
         let output = output(Command::new("tmux").args(["list-panes", "-a", "-F", format]))?;
         let output = String::from_utf8_lossy(&output.stdout);
         let current = current_id();
         let mut sessions = HashMap::<&str, RawSession>::new();
+        // Panes come in order, so counting them gives each one's window and place in it
+        let mut previous = None;
+        let mut position = PanePosition { window: 0, pane: 0 };
         for line in output.lines() {
             let mut fields = line.splitn(5, '\t');
-            let (Some(id), Some(name), Some(last_attached), Some(agent), Some(title)) = (
+            let (Some(id), Some(name), Some(last_attached), Some(window), Some(title)) = (
                 fields.next(),
                 fields.next(),
                 fields.next(),
@@ -108,6 +107,20 @@ impl Backend for Tmux {
             ) else {
                 continue;
             };
+            position = match previous {
+                Some((session, last_window)) if session == id && last_window == window => {
+                    PanePosition {
+                        pane: position.pane + 1,
+                        ..position
+                    }
+                }
+                Some((session, _)) if session == id => PanePosition {
+                    window: position.window + 1,
+                    pane: 0,
+                },
+                _ => PanePosition { window: 0, pane: 0 },
+            };
+            previous = Some((id, window));
             let session = sessions.entry(name).or_insert_with(|| RawSession {
                 name: name.to_owned(),
                 current: false,
@@ -117,7 +130,7 @@ impl Backend for Tmux {
                 },
             });
             session.current |= current.as_deref() == Some(id);
-            if agent == "1" {
+            if agent == Some(position) {
                 session.session.title = Some(title.to_owned());
             }
         }

@@ -31,7 +31,8 @@ trait Backend {
 
     fn kill(&self, name: &str) -> Result<()>;
 
-    fn list(&self) -> Result<Vec<RawSession>>;
+    /// `agent` is where the agent pane is
+    fn list(&self, agent: Option<PanePosition>) -> Result<Vec<RawSession>>;
 }
 
 struct RawSession {
@@ -39,6 +40,13 @@ struct RawSession {
     /// Whether sesh runs in it
     current: bool,
     session: Session,
+}
+
+/// A pane's window, and its place in that window, both counted from 0
+#[derive(Clone, Copy, PartialEq)]
+struct PanePosition {
+    window: usize,
+    pane: usize,
 }
 
 pub struct Multiplexer(Box<dyn Backend>);
@@ -102,7 +110,7 @@ impl Multiplexer {
     pub fn close_all(&self, project: &Project) -> Result<usize> {
         let current = self
             .0
-            .list()?
+            .list(None)?
             .into_iter()
             .find(|session| session.current)
             .map(|session| session.name);
@@ -118,10 +126,10 @@ impl Multiplexer {
         Ok(closed.into_iter().filter(|closed| *closed).count())
     }
 
-    pub fn sessions(&self, projects: &Projects) -> Result<Sessions> {
+    pub fn sessions(&self, projects: &Projects, windows: &[Window]) -> Result<Sessions> {
         let mut current = String::new();
         let mut sessions = HashMap::new();
-        for raw in self.0.list()? {
+        for raw in self.0.list(agent_position(windows))? {
             if raw.current {
                 current = workspace_id(projects, &raw.name);
             }
@@ -156,6 +164,17 @@ fn focus<'a>(panes: &'a [(String, &Pane)]) -> Result<&'a str> {
         .or(panes.last())
         .map(|(id, _)| id.as_str())
         .context("the layout has no panes")
+}
+
+/// Where the agent pane is in the configured layout
+fn agent_position(windows: &[Window]) -> Option<PanePosition> {
+    windows.iter().enumerate().find_map(|(index, window)| {
+        let pane = window.panes.iter().position(Pane::is_agent)?;
+        Some(PanePosition {
+            window: index,
+            pane,
+        })
+    })
 }
 
 pub struct Sessions {
