@@ -37,9 +37,21 @@ impl CommandTree {
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
         tree.bind(
             "Commands",
-            "Find and open",
+            "Find and open (active)",
             &[KeyCode::Char('o')],
-            Some(Message::Find { open: true }),
+            Some(Message::Find {
+                open: true,
+                active: true,
+            }),
+        );
+        tree.bind(
+            "Commands",
+            "Find and open",
+            &[KeyCode::Char('O')],
+            Some(Message::Find {
+                open: true,
+                active: false,
+            }),
         );
         tree.bind(
             "Commands",

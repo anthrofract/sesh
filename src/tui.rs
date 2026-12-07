@@ -344,12 +344,12 @@ enum Message {
     Click(Position),
     RightClick(Position),
     ToggleFold,
-    Find { open: bool },
+    Find { open: bool, active: bool },
     Start,
     StartWithPrompt,
 }
 
-/// Replays `keys` as key presses before the first draw, such as `o` to find and open a workspace.
+/// Replays `keys` as key presses before the first draw, such as `O` to find and open a workspace.
 pub fn run(sesh: Sesh, keys: Option<&str>) -> Result<()> {
     let mut model = Model::new(sesh)?;
     // Run in the home dir, so deleting a workspace can't remove the cwd
@@ -444,7 +444,10 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
         KeyCode::Tab => Some(Message::ToggleFold),
-        KeyCode::Char('/') => Some(Message::Find { open: false }),
+        KeyCode::Char('/') => Some(Message::Find {
+            open: false,
+            active: false,
+        }),
         KeyCode::Char('?') => Some(Message::ShowHelp),
         KeyCode::Esc if model.panel.is_none() => Some(Message::Quit),
         KeyCode::Esc => Some(Message::ClosePanel),
@@ -488,7 +491,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.pending_keys.clear();
             model.panel = None;
         }
-        Message::Find { open } => find(model, open),
+        Message::Find { open, active } => find(model, open, active),
         Message::Refresh => model.load()?,
         Message::Open => return open(model),
         Message::New => {
@@ -586,32 +589,36 @@ fn show_help(model: &mut Model) {
     model.panel = Some(Panel::Help(groups));
 }
 
-/// Asks for a workspace in a picker, then selects it, and opens it if `open`.
-fn find(model: &mut Model, open: bool) {
+/// Asks for a workspace in a picker, then selects it, and opens it if `open`. Only offers
+/// workspaces with a session if `active`.
+fn find(model: &mut Model, open: bool, active: bool) {
     model.pending_keys.clear();
     let candidates = model
         .groups()
         .into_iter()
         .flat_map(|(_, projects)| projects)
         .flat_map(|project| {
-            project.sorted_workspaces().into_iter().map(|workspace| {
-                let id = project.workspace_id(workspace);
-                let detail = model
-                    .running
-                    .get(&id)
-                    .and_then(|session| session.title.clone());
-                Candidate {
-                    display: id.clone(),
-                    value: id,
-                    detail,
-                }
-            })
+            project
+                .sorted_workspaces()
+                .into_iter()
+                .filter_map(|workspace| {
+                    let id = project.workspace_id(workspace);
+                    let session = model.running.get(&id);
+                    if active && session.is_none() {
+                        return None;
+                    }
+                    Some(Candidate {
+                        display: id.clone(),
+                        value: id,
+                        detail: session.and_then(|session| session.title.clone()),
+                    })
+                })
         })
         .collect();
-    let prompt = if open {
-        "Open workspace"
-    } else {
-        "Find workspace"
+    let prompt = match (open, active) {
+        (true, true) => "Open active workspace",
+        (true, false) => "Open workspace",
+        (false, _) => "Find workspace",
     };
     model.ask(Input::picker(
         prompt.to_owned(),

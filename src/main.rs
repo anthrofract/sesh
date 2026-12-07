@@ -27,7 +27,7 @@ struct Cli {
 enum Command {
     /// Run the TUI
     Tui {
-        /// Key presses to replay at startup, such as `o` to find and open a workspace
+        /// Key presses to replay at startup, such as `O` to find and open a workspace
         #[arg(long)]
         keys: Option<String>,
     },
