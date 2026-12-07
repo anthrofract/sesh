@@ -400,14 +400,15 @@ fn handle(model: &mut Model, mut next: Option<Message>) -> Result<()> {
     Ok(())
 }
 
-const NAVIGATION_HELP: [(&str, &str); 7] = [
+const NAVIGATION_HELP: [(&str, &str); 8] = [
+    ("?", "Show help"),
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
     ("Tab", "Toggle fold"),
+    ("Bksp", "Refresh"),
     ("/", "Find workspace"),
-    ("?", "Show help"),
-    ("Esc", "Cancel, or quit"),
     ("q", "Quit"),
+    ("Esc", "Cancel or quit"),
 ];
 
 /// While an input is open, every key goes to it except `Enter`, `Esc`, and the picker's keys.
@@ -444,6 +445,7 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
         KeyCode::Tab => Some(Message::ToggleFold),
+        KeyCode::Backspace => Some(Message::Refresh),
         KeyCode::Char('/') => Some(Message::Find {
             open: false,
             active: false,

@@ -35,6 +35,41 @@ impl CommandTree {
         let n = KeyCode::Char('n');
         let s = KeyCode::Char('s');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
+        tree.bind("Commands", "Clone", &[c], None);
+        tree.bind(
+            "Clone",
+            "Repo with default name",
+            &[c, c],
+            Some(Message::Clone { named: false }),
+        );
+        tree.bind(
+            "Clone",
+            "Repo with custom name",
+            &[c, KeyCode::Char('C')],
+            Some(Message::Clone { named: true }),
+        );
+        tree.bind("Commands", "Delete", &[d], None);
+        tree.bind("Delete", "Sessions", &[d, d], Some(Message::DeleteSession));
+        tree.bind(
+            "Delete",
+            "Sessions and workspaces",
+            &[d, KeyCode::Char('D')],
+            Some(Message::Delete),
+        );
+        tree.bind("Commands", "New", &[n], None);
+        tree.bind("New", "Random workspace", &[n, n], Some(Message::New));
+        tree.bind(
+            "New",
+            "Named workspace",
+            &[n, KeyCode::Char('N')],
+            Some(Message::NewNamed),
+        );
+        tree.bind(
+            "New",
+            "Random workspace, start with prompt",
+            &[n, s],
+            Some(Message::NewStart),
+        );
         tree.bind(
             "Commands",
             "Find and open (active)",
@@ -53,39 +88,6 @@ impl CommandTree {
                 active: false,
             }),
         );
-        tree.bind(
-            "Commands",
-            "Refresh",
-            &[KeyCode::Backspace],
-            Some(Message::Refresh),
-        );
-        tree.bind("Commands", "New", &[n], None);
-        tree.bind("New", "Random workspace", &[n, n], Some(Message::New));
-        tree.bind(
-            "New",
-            "Named workspace",
-            &[n, KeyCode::Char('N')],
-            Some(Message::NewNamed),
-        );
-        tree.bind(
-            "New",
-            "Random workspace, start with prompt",
-            &[n, s],
-            Some(Message::NewStart),
-        );
-        tree.bind("Commands", "Clone", &[c], None);
-        tree.bind(
-            "Clone",
-            "Repo with default name",
-            &[c, c],
-            Some(Message::Clone { named: false }),
-        );
-        tree.bind(
-            "Clone",
-            "Repo with custom name",
-            &[c, KeyCode::Char('C')],
-            Some(Message::Clone { named: true }),
-        );
         tree.bind("Commands", "Start", &[s], None);
         tree.bind(
             "Start",
@@ -99,14 +101,6 @@ impl CommandTree {
             &[s, KeyCode::Char('S')],
             Some(Message::Start),
         );
-        tree.bind("Commands", "Delete", &[d], None);
-        tree.bind("Delete", "Sessions", &[d, d], Some(Message::DeleteSession));
-        tree.bind(
-            "Delete",
-            "Sessions and workspaces",
-            &[d, KeyCode::Char('D')],
-            Some(Message::Delete),
-        );
         tree
     }
 
@@ -115,10 +109,7 @@ impl CommandTree {
         let parent = prefix.iter().fold(&mut self.root, |node, key| {
             node.children.entry(*key).or_default()
         });
-        let label = match last {
-            KeyCode::Backspace => "Bksp".to_owned(),
-            key => key.to_string(),
-        };
+        let label = last.to_string();
         let entry = (label, description.to_owned());
         match parent.help.iter_mut().find(|help| help.title == group) {
             Some(help) => help.entries.push(entry),
