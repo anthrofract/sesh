@@ -140,7 +140,8 @@ fn render_candidates(picker: &Picker, frame: &mut Frame, area: Rect) {
         } else {
             Span::raw("   ")
         };
-        let text = picker.display(m).chars().enumerate().map(|(i, c)| {
+        let candidate = picker.candidate(m);
+        let text = candidate.display.chars().enumerate().map(|(i, c)| {
             let style = if m.positions.contains(&i) {
                 highlight
             } else {
@@ -148,12 +149,19 @@ fn render_candidates(picker: &Picker, frame: &mut Frame, area: Rect) {
             };
             Span::styled(c.to_string(), style)
         });
+        let detail = candidate.detail.iter().flat_map(|detail| {
+            let padding = picker.detail_column - candidate.display.chars().count();
+            [
+                Span::raw(" ".repeat(padding + 2)),
+                Span::styled(detail.clone(), style.magenta()),
+            ]
+        });
         let row = Rect {
             y,
             height: 1,
             ..area
         };
-        let line = Line::from_iter(iter::once(indicator).chain(text));
+        let line = Line::from_iter(iter::once(indicator).chain(text).chain(detail));
         frame.render_widget(Paragraph::new(line).style(style), row);
     }
 }

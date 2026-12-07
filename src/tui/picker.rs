@@ -7,11 +7,15 @@ pub struct Picker {
     candidates: Vec<Candidate>,
     pub matches: Vec<Match>,
     pub selected: usize,
+    /// The display width that details are aligned after.
+    pub detail_column: usize,
 }
 
 pub struct Candidate {
     pub display: String,
     pub value: String,
+    /// Unmatched text shown after the display text.
+    pub detail: Option<String>,
 }
 
 pub struct Match {
@@ -22,10 +26,16 @@ pub struct Match {
 
 impl Picker {
     pub fn new(candidates: Vec<Candidate>) -> Self {
+        let detail_column = candidates
+            .iter()
+            .map(|c| c.display.chars().count())
+            .max()
+            .unwrap_or(0);
         let mut picker = Self {
             candidates,
             matches: Vec::new(),
             selected: 0,
+            detail_column,
         };
         picker.filter("");
         picker
@@ -74,8 +84,8 @@ impl Picker {
         }
     }
 
-    pub fn display(&self, m: &Match) -> &str {
-        &self.candidates[m.candidate].display
+    pub fn candidate(&self, m: &Match) -> &Candidate {
+        &self.candidates[m.candidate]
     }
 
     pub fn selected_value(&self) -> Option<&str> {

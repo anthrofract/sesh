@@ -596,9 +596,14 @@ fn find(model: &mut Model, open: bool) {
         .flat_map(|project| {
             project.sorted_workspaces().into_iter().map(|workspace| {
                 let id = project.workspace_id(workspace);
+                let detail = model
+                    .running
+                    .get(&id)
+                    .and_then(|session| session.title.clone());
                 Candidate {
                     display: id.clone(),
                     value: id,
+                    detail,
                 }
             })
         })
@@ -718,6 +723,7 @@ fn ask_clone_root(model: &mut Model, url: String, named: bool) {
         Some(Candidate {
             display: view::tilde(root, &model.home),
             value: root.file_name()?.to_str()?.to_owned(),
+            detail: None,
         })
     });
     model.ask(Input::picker(
