@@ -256,7 +256,7 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                 Line::from(vec![arrow(folded), " ".into(), label.yellow()])
             }
             Row::Project(name) => {
-                let path = tilde(&model.project(name).path(), &model.home);
+                let path = tilde(model.project(name).path(), &model.home);
                 let folded = model.folded.contains(name);
                 let (dir, base) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
                 Line::from(vec![

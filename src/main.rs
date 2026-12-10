@@ -57,8 +57,8 @@ enum CliCommand {
     Start {
         /// Project of the workspace
         project: String,
-        /// Workspace to start
-        workspace: String,
+        /// Workspace to start; the default workspace when omitted
+        workspace: Option<String>,
         /// Prompt for the agent pane
         #[arg(long)]
         prompt: Option<String>,
@@ -74,9 +74,9 @@ enum CliCommand {
     Clone {
         /// URL of the git repo
         url: String,
-        /// Configured root to clone into, by directory name, such as `work` for `~/work`
+        /// Configured repo root to clone into, by directory name, such as `work` for `~/work`
         #[arg(long)]
-        root: String,
+        repo_root: String,
         /// Project name; defaults to the repo name from the URL
         #[arg(long)]
         name: Option<String>,
@@ -85,16 +85,17 @@ enum CliCommand {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let config = Config::load()?;
-    let detected = Multiplexer::detect(config.shell);
+    let mut config = Config::load()?;
+    let refresh_interval = config.refresh_interval;
+    let detected = Multiplexer::detect(config.shell.take());
     let inside_multiplexer = detected.is_some();
-    let sesh = Sesh::new(detected.unwrap_or_default(), config.roots, config.windows);
+    let sesh = Sesh::new(detected.unwrap_or_default(), config);
     match cli.command {
         Command::Tui { keys } => {
             if !inside_multiplexer {
                 bail!("sesh tui must be run inside tmux or rex");
             }
-            tui::run(sesh, keys.as_deref(), config.refresh_interval)
+            tui::run(sesh, keys.as_deref(), refresh_interval)
         }
         Command::Cli(command) => run_cli(sesh, command),
     }
@@ -114,12 +115,20 @@ fn run_cli(mut sesh: Sesh, command: CliCommand) -> Result<()> {
             project,
             workspace,
             prompt,
-        } => print_json(&sesh.start(&project, &workspace, prompt.as_deref())?)?,
+        } => print_json(&sesh.start(
+            &project,
+            workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE),
+            prompt.as_deref(),
+        )?)?,
         CliCommand::Delete { project, workspace } => {
             sesh.delete_workspace(&project, &workspace)?;
         }
-        CliCommand::Clone { url, root, name } => {
-            print_json(&sesh.clone(&root, &url, name.as_deref())?)?;
+        CliCommand::Clone {
+            url,
+            repo_root,
+            name,
+        } => {
+            print_json(&sesh.clone(&repo_root, &url, name.as_deref())?)?;
         }
     }
     Ok(())

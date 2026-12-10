@@ -31,15 +31,24 @@ trait Backend {
 
     fn kill(&self, name: &str) -> Result<()>;
 
-    /// `agent` is where the agent pane is
-    fn list(&self, agent: Option<PanePosition>) -> Result<Vec<RawSession>>;
+    /// `agents` are the agent pane positions whose titles to read
+    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>>;
 }
 
 struct RawSession {
     name: String,
     /// Whether sesh runs in it
     current: bool,
-    session: Session,
+    repo_title: Option<String>,
+    dir_title: Option<String>,
+    /// Unix time the session was last attached, or 0 if it never was
+    last_attached: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+struct AgentPositions {
+    repo: Option<PanePosition>,
+    dir: Option<PanePosition>,
 }
 
 /// A pane's window, and its place in that window, both counted from 0
@@ -110,7 +119,7 @@ impl Multiplexer {
     pub fn close_all(&self, project: &Project) -> Result<usize> {
         let current = self
             .0
-            .list(None)?
+            .list(AgentPositions::default())?
             .into_iter()
             .find(|session| session.current)
             .map(|session| session.name);
@@ -126,20 +135,42 @@ impl Multiplexer {
         Ok(closed.into_iter().filter(|closed| *closed).count())
     }
 
-    pub fn sessions(&self, projects: &Projects, windows: &[Window]) -> Result<Sessions> {
+    pub fn sessions(
+        &self,
+        projects: &Projects,
+        repo_windows: &[Window],
+        dir_windows: &[Window],
+    ) -> Result<Sessions> {
+        let agents = AgentPositions {
+            repo: agent_position(repo_windows),
+            dir: agent_position(dir_windows),
+        };
         let mut current = String::new();
         let mut sessions = HashMap::new();
-        for raw in self.0.list(agent_position(windows))? {
+        for raw in self.0.list(agents)? {
             if raw.current {
                 current = workspace_id(projects, &raw.name);
             }
-            sessions.insert(raw.name, raw.session);
+            sessions.insert(raw.name, (raw.repo_title, raw.dir_title, raw.last_attached));
         }
         let mut running = HashMap::new();
         for project in projects.list() {
             for workspace in project.workspaces() {
-                if let Some(session) = sessions.remove(&name(project, workspace)) {
-                    running.insert(project.workspace_id(workspace), session);
+                if let Some((repo_title, dir_title, last_attached)) =
+                    sessions.remove(&name(project, workspace))
+                {
+                    let title = if project.is_repo() {
+                        repo_title
+                    } else {
+                        dir_title
+                    };
+                    running.insert(
+                        project.workspace_id(workspace),
+                        Session {
+                            title,
+                            last_attached,
+                        },
+                    );
                 }
             }
         }

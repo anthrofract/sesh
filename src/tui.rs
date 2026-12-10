@@ -522,6 +522,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         Message::Open => return open(model),
         Message::New { named, on_target } => {
             let project = model.selected_project()?;
+            model.project(&project).ensure_repo()?;
             match (named, on_target) {
                 (false, false) => return new_workspace(model, project, None, None),
                 (false, true) => ask_new_target(model, project, None)?,
@@ -676,6 +677,7 @@ fn delete(model: &mut Model) -> Result<Option<Message>> {
             Ok(model.done(message, Some(default)))
         }
         Some(Row::Project(project)) => {
+            model.project(&project).ensure_repo()?;
             let prompt = format!("Completely delete project '{project}' (y/yes)");
             model.ask(Input::new(prompt, "", move |model, answer| {
                 if !confirmed(&answer) {
@@ -732,34 +734,39 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
     }
 }
 
-/// Asks for the URL to clone, then the root to clone into, then the project name if `named`.
+/// Asks for the URL to clone, then the repo root to clone into, then the project name if `named`.
 fn ask_clone_url(model: &mut Model, named: bool) {
     model.ask(Input::new("Clone URL".to_owned(), "", move |model, url| {
-        ask_clone_root(model, url, named);
+        ask_clone_repo_root(model, url, named);
         Ok(None)
     }));
 }
 
-fn ask_clone_root(model: &mut Model, url: String, named: bool) {
-    let roots = model.sesh.projects().roots().iter().filter_map(|root| {
-        Some(Candidate {
-            display: view::tilde(root, &model.home),
-            value: root.file_name()?.to_str()?.to_owned(),
-            detail: None,
-        })
-    });
+fn ask_clone_repo_root(model: &mut Model, url: String, named: bool) {
+    let repo_roots = model
+        .sesh
+        .projects()
+        .repo_roots()
+        .iter()
+        .filter_map(|root| {
+            Some(Candidate {
+                display: view::tilde(root, &model.home),
+                value: root.file_name()?.to_str()?.to_owned(),
+                detail: None,
+            })
+        });
     model.ask(Input::picker(
         "Clone into".to_owned(),
-        roots.collect(),
-        move |model, root| {
+        repo_roots.collect(),
+        move |model, repo_root| {
             if !named {
-                return clone_project(model, &root, &url, None);
+                return clone_project(model, &repo_root, &url, None);
             }
             let name = repo_name(&url).to_owned();
             model.ask(Input::new(
                 "Project name".to_owned(),
                 &name,
-                move |model, name| clone_project(model, &root, &url, Some(&name)),
+                move |model, name| clone_project(model, &repo_root, &url, Some(&name)),
             ));
             Ok(None)
         },
@@ -833,11 +840,11 @@ fn new_workspace(
 
 fn clone_project(
     model: &mut Model,
-    root: &str,
+    repo_root: &str,
     url: &str,
     name: Option<&str>,
 ) -> Result<Option<Message>> {
-    let project = model.sesh.clone(root, url, name)?;
+    let project = model.sesh.clone(repo_root, url, name)?;
     let message = format!("Cloned project '{}'.", project.name);
     Ok(model.done(message, Some(Row::Project(project.name))))
 }

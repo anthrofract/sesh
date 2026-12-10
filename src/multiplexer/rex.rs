@@ -1,4 +1,4 @@
-use super::{Backend, PROMPT_VARIABLE, PanePosition, RawSession, Session, command, focus};
+use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command, focus};
 use crate::{
     command::run_captured,
     config::{Pane, Window},
@@ -119,13 +119,19 @@ impl Backend for Rex {
         Ok(())
     }
 
-    fn list(&self, agent: Option<PanePosition>) -> Result<Vec<RawSession>> {
+    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>> {
         let mut command = Command::new("rex");
         command.args(["do", "-e", LIST_SCRIPT, "--json"]);
-        if let Some(PanePosition { window, pane }) = agent {
+        if let Some(PanePosition { window, pane }) = agents.repo {
             command.args([
-                format!("window={}", window + 1),
-                format!("pane={}", pane + 1),
+                format!("repo_window={}", window + 1),
+                format!("repo_pane={}", pane + 1),
+            ]);
+        }
+        if let Some(PanePosition { window, pane }) = agents.dir {
+            command.args([
+                format!("dir_window={}", window + 1),
+                format!("dir_pane={}", pane + 1),
             ]);
         }
         let output = run_captured(&mut command)?;
@@ -135,10 +141,9 @@ impl Backend for Rex {
             .map(|listed| RawSession {
                 name: listed.label,
                 current: listed.current,
-                session: Session {
-                    title: listed.title,
-                    last_attached: 0,
-                },
+                repo_title: listed.repo_title,
+                dir_title: listed.dir_title,
+                last_attached: 0,
             })
             .collect())
     }
@@ -225,5 +230,6 @@ struct InspectedBlock {
 struct Listed {
     label: String,
     current: bool,
-    title: Option<String>,
+    repo_title: Option<String>,
+    dir_title: Option<String>,
 }

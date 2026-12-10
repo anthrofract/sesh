@@ -1,7 +1,7 @@
 //! The projects, workspaces and sessions that the CLI and TUI act on.
 
 use crate::{
-    config::{Pane, Window},
+    config::{Config, Pane, Window},
     error::UserError,
     multiplexer::{Multiplexer, Session, Sessions},
     project::{Project, Projects},
@@ -13,7 +13,8 @@ use std::{collections::HashMap, path::PathBuf};
 #[derive(Debug, Serialize)]
 pub struct ProjectInfo {
     pub name: String,
-    pub root: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo_root: Option<PathBuf>,
     pub path: PathBuf,
     pub workspaces: Vec<WorkspaceInfo>,
 }
@@ -22,8 +23,8 @@ impl ProjectInfo {
     fn new(project: &Project, running: &HashMap<String, Session>) -> Result<Self> {
         Ok(Self {
             name: project.name().to_owned(),
-            root: project.root().to_owned(),
-            path: project.path(),
+            repo_root: project.repo_root().map(ToOwned::to_owned),
+            path: project.path().to_owned(),
             workspaces: project
                 .sorted_workspaces()
                 .into_iter()
@@ -57,18 +58,16 @@ impl WorkspaceInfo {
 
 pub struct Sesh {
     multiplexer: Multiplexer,
-    roots: Vec<PathBuf>,
-    window_layout: Vec<Window>,
+    config: Config,
     projects: Projects,
 }
 
 impl Sesh {
     /// Has no projects until [`Sesh::load`]
-    pub fn new(multiplexer: Multiplexer, roots: Vec<PathBuf>, window_layout: Vec<Window>) -> Self {
+    pub fn new(multiplexer: Multiplexer, config: Config) -> Self {
         Self {
             multiplexer,
-            roots,
-            window_layout,
+            config,
             projects: Projects::default(),
         }
     }
@@ -78,7 +77,7 @@ impl Sesh {
     }
 
     pub fn load(&mut self) -> Result<()> {
-        self.projects = Projects::discover(&self.roots)?;
+        self.projects = Projects::discover(&self.config.repo_roots, &self.config.non_repo_dirs)?;
         Ok(())
     }
 
@@ -96,8 +95,11 @@ impl Sesh {
     }
 
     pub fn sessions(&self) -> Result<Sessions> {
-        self.multiplexer
-            .sessions(&self.projects, &self.window_layout)
+        self.multiplexer.sessions(
+            &self.projects,
+            &self.config.repo_windows,
+            self.config.dir_windows(),
+        )
     }
 
     pub fn new_workspace(
@@ -107,6 +109,7 @@ impl Sesh {
         revision: Option<&str>,
     ) -> Result<WorkspaceInfo> {
         let project = self.projects.get_mut(project)?;
+        project.ensure_repo()?;
         let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
         project.new_workspace(&workspace, revision)?;
         WorkspaceInfo::new(project, &workspace, false)
@@ -117,8 +120,9 @@ impl Sesh {
     }
 
     pub fn open(&self, project: &str, workspace: &str) -> Result<()> {
+        let project = self.projects.get(project)?;
         self.multiplexer
-            .open(self.projects.get(project)?, workspace, &self.window_layout)
+            .open(project, workspace, self.windows(project))
     }
 
     pub fn start(
@@ -127,13 +131,14 @@ impl Sesh {
         workspace: &str,
         prompt: Option<&str>,
     ) -> Result<WorkspaceInfo> {
-        let mut panes = self.window_layout.iter().flat_map(|window| &window.panes);
+        let project = self.projects.get(project)?;
+        let windows = self.windows(project);
+        let mut panes = windows.iter().flat_map(|window| &window.panes);
         if prompt.is_some() && !panes.any(Pane::is_agent) {
             bail!(UserError("No agent pane is configured.".to_owned()));
         }
-        let project = self.projects.get(project)?;
         self.multiplexer
-            .start(project, workspace, &self.window_layout, prompt)?;
+            .start(project, workspace, windows, prompt)?;
         WorkspaceInfo::new(project, workspace, true)
     }
 
@@ -159,11 +164,19 @@ impl Sesh {
         self.multiplexer.close_all(self.projects.get(project)?)
     }
 
-    pub fn clone(&mut self, root: &str, url: &str, name: Option<&str>) -> Result<ProjectInfo> {
+    pub fn clone(&mut self, repo_root: &str, url: &str, name: Option<&str>) -> Result<ProjectInfo> {
         // A freshly cloned project has no sessions yet
         ProjectInfo::new(
-            self.projects.clone_project(root, url, name)?,
+            self.projects.clone_project(repo_root, url, name)?,
             &HashMap::new(),
         )
+    }
+
+    fn windows(&self, project: &Project) -> &[Window] {
+        if project.is_repo() {
+            &self.config.repo_windows
+        } else {
+            self.config.dir_windows()
+        }
     }
 }

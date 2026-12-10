@@ -1,4 +1,4 @@
-use super::{Backend, PROMPT_VARIABLE, PanePosition, RawSession, Session, command, focus};
+use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command, focus};
 use crate::{
     command::{output, run_captured},
     config::{Pane, Window},
@@ -86,7 +86,7 @@ impl Backend for Tmux {
 
     /// Asks tmux once, since the TUI does this on every refresh. Without a tmux server,
     /// `list-panes` fails and prints nothing, so there are no sessions.
-    fn list(&self, agent: Option<PanePosition>) -> Result<Vec<RawSession>> {
+    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>> {
         let format =
             "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{window_id}\t#{pane_title}";
         let output = output(Command::new("tmux").args(["list-panes", "-a", "-F", format]))?;
@@ -124,14 +124,16 @@ impl Backend for Tmux {
             let session = sessions.entry(name).or_insert_with(|| RawSession {
                 name: name.to_owned(),
                 current: false,
-                session: Session {
-                    title: None,
-                    last_attached: last_attached.parse().unwrap_or(0),
-                },
+                repo_title: None,
+                dir_title: None,
+                last_attached: last_attached.parse().unwrap_or(0),
             });
             session.current |= current.as_deref() == Some(id);
-            if agent == Some(position) {
-                session.session.title = Some(title.to_owned());
+            if agents.repo == Some(position) {
+                session.repo_title = Some(title.to_owned());
+            }
+            if agents.dir == Some(position) {
+                session.dir_title = Some(title.to_owned());
             }
         }
         Ok(sessions.into_values().collect())
