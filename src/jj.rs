@@ -44,6 +44,11 @@ pub fn clone(url: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn fetch(repo: &Path) -> Result<()> {
+    run_captured(jj(repo).args(["--ignore-working-copy", "git", "fetch"]))?;
+    Ok(())
+}
+
 pub fn revision_targets(repo: &Path) -> Result<Vec<String>> {
     let template = concat!(
         r#"change_id.shortest(8) ++ "\n""#,

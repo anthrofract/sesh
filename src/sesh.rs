@@ -119,6 +119,10 @@ impl Sesh {
         self.projects.get(project)?.revision_targets()
     }
 
+    pub fn fetch(&self, project: &str) -> Result<()> {
+        self.projects.get(project)?.fetch()
+    }
+
     pub fn open(&self, project: &str, workspace: &str) -> Result<()> {
         let project = self.projects.get(project)?;
         self.multiplexer

@@ -32,6 +32,7 @@ impl CommandTree {
         };
         let clone = KeyCode::Char('C');
         let d = KeyCode::Char('d');
+        let f = KeyCode::Char('f');
         let n = KeyCode::Char('n');
         let s = KeyCode::Char('s');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
@@ -56,6 +57,8 @@ impl CommandTree {
             &[d, KeyCode::Char('D')],
             Some(Message::Delete),
         );
+        tree.bind("Commands", "Fetch", &[f], None);
+        tree.bind("Fetch", "Default", &[f, f], Some(Message::Fetch));
         tree.bind("Commands", "New", &[n], None);
         tree.bind(
             "New",

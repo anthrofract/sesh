@@ -352,6 +352,7 @@ enum Message {
     Open,
     New { named: bool, on_target: bool },
     Clone { named: bool },
+    Fetch,
     SubmitInput,
     Delete,
     DeleteSession,
@@ -530,6 +531,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             }
         }
         Message::Clone { named } => ask_clone_url(model, named),
+        Message::Fetch => return fetch(model),
         Message::Start => {
             let (project, workspace) = model.selected_workspace()?;
             return start_session(model, project, workspace, None);
@@ -847,4 +849,10 @@ fn clone_project(
     let project = model.sesh.clone(repo_root, url, name)?;
     let message = format!("Cloned project '{}'.", project.name);
     Ok(model.done(message, Some(Row::Project(project.name))))
+}
+
+fn fetch(model: &mut Model) -> Result<Option<Message>> {
+    let project = model.selected_project()?;
+    model.sesh.fetch(&project)?;
+    Ok(model.done(format!("Fetched project '{project}'."), None))
 }

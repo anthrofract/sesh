@@ -250,6 +250,11 @@ impl Project {
         jj::revision_targets(&self.default_workspace_path())
     }
 
+    pub fn fetch(&self) -> Result<()> {
+        self.ensure_repo()?;
+        jj::fetch(&self.default_workspace_path())
+    }
+
     pub fn delete_workspace(&mut self, name: &str) -> Result<()> {
         self.ensure_repo()?;
         if name == DEFAULT_WORKSPACE {
@@ -538,6 +543,52 @@ mod tests {
     }
 
     #[test]
+    fn fetches_projects() {
+        let (source, root) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let repo = source.path().join("hashi.git");
+        let run_jj = |dir: &Path, args: &[&str]| {
+            let output = std::process::Command::new("jj")
+                .arg("-R")
+                .arg(dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        let init = std::process::Command::new("jj")
+            .args(["git", "init", "--colocate"])
+            .arg(&repo)
+            .output()
+            .unwrap();
+        assert!(init.status.success(), "{init:?}");
+        let root_name = root.path().file_name().unwrap().to_str().unwrap();
+        let mut projects = Projects::discover(&[root.path().to_path_buf()], &[]).unwrap();
+        projects
+            .clone_project(root_name, repo.to_str().unwrap(), None)
+            .unwrap();
+
+        run_jj(&repo, &["describe", "-m", "upstream commit"]);
+        run_jj(&repo, &["bookmark", "create", "fetched-branch", "-r", "@"]);
+
+        let project = projects.get("hashi").unwrap();
+        assert!(
+            !project
+                .revision_targets()
+                .unwrap()
+                .contains(&"fetched-branch@origin".to_owned())
+        );
+
+        project.fetch().unwrap();
+
+        assert!(
+            project
+                .revision_targets()
+                .unwrap()
+                .contains(&"fetched-branch@origin".to_owned())
+        );
+    }
+
+    #[test]
     fn discovers_non_repo_dirs_and_rejects_missing_paths() {
         let root = TempDir::new().unwrap();
         let scratch = root.path().join("scratch");
@@ -561,6 +612,7 @@ mod tests {
         assert!(project.workspace_path("other").is_err());
         assert!(project.new_workspace("extra", None).is_err());
         assert!(project.revision_targets().is_err());
+        assert!(project.fetch().is_err());
         assert!(project.delete_workspace(DEFAULT_WORKSPACE).is_err());
         assert!(projects.delete_project("scratch").is_err());
         assert!(scratch.exists());
