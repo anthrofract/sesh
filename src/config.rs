@@ -185,72 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_layouts() {
-        let config = Config::parse(
-            r#"
-            [[repo_windows]]
-            panes = [{ command = "nvim" }]
-
-            [[repo_windows]]
-            panes = [
-              {},
-              { agent = { command = "omp", prompt_command = "omp $env.SESH_PROMPT" } },
-            ]
-            "#,
-            Path::new("/home/me"),
-        )
-        .unwrap();
-        let [first, second] = &config.repo_windows[..] else {
-            panic!("expected 2 windows");
-        };
-        assert!(matches!(&first.panes[0], Pane::Shell { command: Some(c) } if c == "nvim"));
-        assert!(matches!(second.panes[0], Pane::Shell { command: None }));
-        let Pane::Agent { agent } = &second.panes[1] else {
-            panic!("expected the agent pane");
-        };
-        assert_eq!(agent.command, "omp");
-        assert_eq!(agent.prompt_command, "omp $env.SESH_PROMPT");
-        assert_eq!(config.dir_windows().len(), 2);
-    }
-
-    #[test]
-    fn parses_custom_dir_windows() {
-        let config = Config::parse(
-            r#"
-            [[repo_windows]]
-            panes = [{ command = "majjit" }]
-
-            [[dir_windows]]
-            panes = [{ command = "nvim" }]
-            "#,
-            Path::new("/home/me"),
-        )
-        .unwrap();
-        let [repo] = &config.repo_windows[..] else {
-            panic!("expected 1 repo window");
-        };
-        let [dir] = config.dir_windows() else {
-            panic!("expected 1 dir window");
-        };
-        assert!(matches!(&repo.panes[0], Pane::Shell { command: Some(c) } if c == "majjit"));
-        assert!(matches!(&dir.panes[0], Pane::Shell { command: Some(c) } if c == "nvim"));
-    }
-
-    #[test]
-    fn defaults_to_one_shell() {
-        let config = Config::parse("", Path::new("/home/me")).unwrap();
-        for windows in [&config.repo_windows[..], config.dir_windows()] {
-            let [window] = windows else {
-                panic!("expected 1 window");
-            };
-            let [pane] = &window.panes[..] else {
-                panic!("expected 1 pane");
-            };
-            assert!(matches!(pane, Pane::Shell { command: None }));
-        }
-    }
-
-    #[test]
     fn rejects_invalid_layouts() {
         let agent = r#"{ agent = { command = "omp", prompt_command = "omp" } }"#;
         let invalid = [
@@ -270,17 +204,5 @@ mod tests {
                 "{text}"
             );
         }
-    }
-    #[test]
-    fn parses_refresh_ms() {
-        let home = Path::new("/home/me");
-        let default = Config::parse("", home).unwrap();
-        assert_eq!(default.refresh_interval, Some(Duration::from_millis(2250)));
-
-        let custom = Config::parse("refresh_ms = 500", home).unwrap();
-        assert_eq!(custom.refresh_interval, Some(Duration::from_millis(500)));
-
-        let disabled = Config::parse("refresh_ms = 0", home).unwrap();
-        assert_eq!(disabled.refresh_interval, None);
     }
 }

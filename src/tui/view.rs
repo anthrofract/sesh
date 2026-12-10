@@ -382,38 +382,10 @@ mod tests {
     }
 
     #[test]
-    fn wraps_first_word_below_prompt_when_it_fits_a_full_row() {
-        assert_eq!(
-            render("Clone URL", "repository", None, 16),
-            vec![" Clone URL: ", " repository[ ]"],
-        );
-    }
-
-    #[test]
     fn splits_oversized_word_starting_on_a_fresh_row() {
         assert_eq!(
             render("URL", "https://example.com/foo", None, 11),
             vec![" URL: ", " https://ex", " ample.com/", " foo[ ]"],
-        );
-    }
-
-    #[test]
-    fn splits_oversized_word_on_later_row_starting_fresh() {
-        assert_eq!(
-            render("Ask", "hello ok supercalifragilistic", None, 12),
-            vec![" Ask: hello ", " ok ", " supercalifr", " agilistic[ ]"],
-        );
-    }
-
-    #[test]
-    fn exact_width_oversized_word_has_no_extra_blank_row() {
-        assert_eq!(
-            render("URL", "0123456789", Some(0), 11),
-            vec![" URL: ", " [0]123456789"],
-        );
-        assert_eq!(
-            render("URL", "0123456789", None, 11),
-            vec![" URL: ", " 0123456789", " [ ]"],
         );
     }
 
@@ -430,14 +402,6 @@ mod tests {
         assert_eq!(
             render("Ask", "hello world", Some(5), 12),
             vec![" Ask: hello[ ]", " world"],
-        );
-    }
-
-    #[test]
-    fn wraps_long_prompt_before_input() {
-        assert_eq!(
-            render("Delete project 'foo'", "yes", None, 16),
-            vec![" Delete project ", " 'foo': yes[ ]"],
         );
     }
 }

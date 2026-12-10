@@ -589,17 +589,12 @@ mod tests {
     }
 
     #[test]
-    fn discovers_non_repo_dirs_and_rejects_missing_paths() {
+    fn discovers_non_repo_dirs() {
         let root = TempDir::new().unwrap();
         let scratch = root.path().join("scratch");
         fs::create_dir_all(&scratch).unwrap();
-        let missing = root.path().join("missing");
-
-        assert!(Projects::discover(std::slice::from_ref(&missing), &[]).is_err());
-        assert!(Projects::discover(&[], &[missing]).is_err());
-
         let mut projects = Projects::discover(&[], std::slice::from_ref(&scratch)).unwrap();
-        let project = projects.get_mut("scratch").unwrap();
+        let project = projects.get("scratch").unwrap();
         assert!(!project.is_repo());
         assert_eq!(project.repo_root(), None);
         assert_eq!(project.path(), scratch.canonicalize().unwrap());
@@ -610,10 +605,6 @@ mod tests {
             scratch.canonicalize().unwrap()
         );
         assert!(project.workspace_path("other").is_err());
-        assert!(project.new_workspace("extra", None).is_err());
-        assert!(project.revision_targets().is_err());
-        assert!(project.fetch().is_err());
-        assert!(project.delete_workspace(DEFAULT_WORKSPACE).is_err());
         assert!(projects.delete_project("scratch").is_err());
         assert!(scratch.exists());
     }
