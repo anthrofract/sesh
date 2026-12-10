@@ -25,7 +25,7 @@ use std::{
     collections::{HashMap, HashSet},
     env, iter,
     path::PathBuf,
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 use terminal::Terminal;
 use view::view;
@@ -45,6 +45,7 @@ struct Model {
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
+    last_refresh: Instant,
     quit: bool,
 }
 
@@ -131,6 +132,7 @@ impl Model {
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
             panel: None,
+            last_refresh: Instant::now(),
             quit: false,
         };
         model.load()?;
@@ -154,7 +156,12 @@ impl Model {
             .filter_map(|project| Some((project.name().to_owned(), project.last_operation()?)))
             .collect();
         self.build_rows(selected);
+        self.last_refresh = Instant::now();
         Ok(())
+    }
+
+    fn can_auto_refresh(&self) -> bool {
+        !matches!(self.panel, Some(Panel::Input(_))) && self.pending_keys.is_empty()
     }
 
     /// Selects `selected`, unfolding its group and, for a workspace, its project. Otherwise selects
@@ -350,7 +357,7 @@ enum Message {
 }
 
 /// Replays `keys` as key presses before the first draw, such as `O` to find and open a workspace.
-pub fn run(sesh: Sesh, keys: Option<&str>) -> Result<()> {
+pub fn run(sesh: Sesh, keys: Option<&str>, refresh_interval: Option<Duration>) -> Result<()> {
     let mut model = Model::new(sesh)?;
     // Run in the home dir, so deleting a workspace can't remove the cwd
     env::set_current_dir(&model.home).context("could not change to the home directory")?;
@@ -361,29 +368,41 @@ pub fn run(sesh: Sesh, keys: Option<&str>) -> Result<()> {
     let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
-        let next = match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => message(&mut model, key),
-            Event::Mouse(MouseEvent {
-                kind, column, row, ..
-            }) => {
-                let position = Position::new(column, row);
-                match kind {
-                    MouseEventKind::Down(MouseButton::Left) => Some(Message::Click(position)),
-                    MouseEventKind::Down(MouseButton::Right) => Some(Message::RightClick(position)),
-                    MouseEventKind::ScrollDown => Some(Message::MoveDown),
-                    MouseEventKind::ScrollUp => Some(Message::MoveUp),
-                    _ => None,
-                }
-            }
-            Event::Paste(text) => {
-                model.paste(&text);
-                None
-            }
-            _ => None,
-        };
+        let next = next_message(&mut model, refresh_interval)?;
         handle(&mut model, next)?;
     }
     Ok(())
+}
+
+fn next_message(model: &mut Model, refresh_interval: Option<Duration>) -> Result<Option<Message>> {
+    if let Some(interval) = refresh_interval
+        && model.can_auto_refresh()
+    {
+        let timeout = interval.saturating_sub(model.last_refresh.elapsed());
+        if !event::poll(timeout)? {
+            return Ok(Some(Message::Refresh));
+        }
+    }
+    Ok(match event::read()? {
+        Event::Key(key) if key.kind == KeyEventKind::Press => message(model, key),
+        Event::Mouse(MouseEvent {
+            kind, column, row, ..
+        }) => {
+            let position = Position::new(column, row);
+            match kind {
+                MouseEventKind::Down(MouseButton::Left) => Some(Message::Click(position)),
+                MouseEventKind::Down(MouseButton::Right) => Some(Message::RightClick(position)),
+                MouseEventKind::ScrollDown => Some(Message::MoveDown),
+                MouseEventKind::ScrollUp => Some(Message::MoveUp),
+                _ => None,
+            }
+        }
+        Event::Paste(text) => {
+            model.paste(&text);
+            None
+        }
+        _ => None,
+    })
 }
 
 /// Handles `next` and its follow-ups, showing user errors in the panel.

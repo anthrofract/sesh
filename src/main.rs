@@ -94,7 +94,7 @@ fn main() -> Result<()> {
             if !inside_multiplexer {
                 bail!("sesh tui must be run inside tmux or rex");
             }
-            tui::run(sesh, keys.as_deref())
+            tui::run(sesh, keys.as_deref(), config.refresh_interval)
         }
         Command::Cli(command) => run_cli(sesh, command),
     }

@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 #[derive(Debug, Deserialize)]
@@ -14,6 +15,9 @@ pub struct Config {
     pub windows: Vec<Window>,
     /// The shell rex starts in each pane. Defaults to the login shell.
     pub shell: Option<String>,
+    /// How often the TUI refreshes automatically, parsed from `refresh_ms`. `0` disables it.
+    #[serde(rename = "refresh_ms", deserialize_with = "deserialize_refresh_ms")]
+    pub refresh_interval: Option<Duration>,
 }
 
 impl Default for Config {
@@ -24,6 +28,7 @@ impl Default for Config {
                 panes: vec![Pane::Shell { command: None }],
             }],
             shell: None,
+            refresh_interval: Some(Duration::from_millis(2250)),
         }
     }
 }
@@ -113,6 +118,14 @@ fn expand_root(root: &Path, home: &Path) -> Result<PathBuf> {
     Ok(expanded)
 }
 
+fn deserialize_refresh_ms<'de, D>(deserializer: D) -> Result<Option<Duration>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let ms = u64::deserialize(deserializer)?;
+    Ok((ms > 0).then(|| Duration::from_millis(ms)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +203,18 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn parses_refresh_ms() {
+        let home = Path::new("/home/me");
+        let default = Config::parse("", home).unwrap();
+        assert_eq!(default.refresh_interval, Some(Duration::from_millis(2250)));
+
+        let custom = Config::parse("refresh_ms = 500", home).unwrap();
+        assert_eq!(custom.refresh_interval, Some(Duration::from_millis(500)));
+
+        let disabled = Config::parse("refresh_ms = 0", home).unwrap();
+        assert_eq!(disabled.refresh_interval, None);
     }
 }
