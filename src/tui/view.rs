@@ -85,8 +85,8 @@ fn picker_rows(input: &Input, screen_height: u16) -> u16 {
     })
 }
 
-/// The prompt in bold blue, then the text with the cursor as a reversed cell, wrapped at any
-/// character to rows of `width` and indented one column like the other panels.
+/// The prompt in bold blue, then the text with the cursor as a reversed cell, word-wrapped to rows
+/// of `width` and indented one column like the other panels
 fn input_lines(input: &Input, width: u16) -> Vec<Line<'static>> {
     let text = &input.textarea.lines()[0];
     let cursor = input.textarea.cursor().1;
@@ -99,10 +99,26 @@ fn input_lines(input: &Input, width: u16) -> Vec<Line<'static>> {
             if i == cursor { cell.reversed() } else { cell }
         }))
         .collect();
-    cells
-        .chunks(usize::from(width.saturating_sub(1)).max(1))
-        .map(|row| Line::from_iter(iter::once(" ".into()).chain(row.iter().cloned())))
-        .collect()
+    let row_width = usize::from(width.saturating_sub(1)).max(1);
+    let is_space = |span: &Span| span.content.trim().is_empty();
+    let mut rest = cells.as_slice();
+    let mut lines = Vec::new();
+    while !rest.is_empty() {
+        let n = if rest.len() <= row_width || is_space(&rest[row_width]) {
+            rest.len().min(row_width)
+        } else {
+            rest[..row_width]
+                .iter()
+                .rposition(is_space)
+                .map_or(row_width, |i| i + 1)
+        };
+        let (row, tail) = rest.split_at(n);
+        lines.push(Line::from_iter(
+            iter::once(" ".into()).chain(row.iter().cloned()),
+        ));
+        rest = tail;
+    }
+    lines
 }
 
 /// The picker's candidates and a divider, if any, then the prompt and text.
@@ -327,4 +343,101 @@ fn blend(background: &PaletteColor, foreground: &PaletteColor, amount: f32) -> C
         mix(background.g, foreground.g),
         mix(background.b, foreground.b),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::Modifier;
+    use ratatui_textarea::CursorMove;
+
+    fn render(prompt: &str, text: &str, cursor: Option<usize>, width: u16) -> Vec<String> {
+        let mut input = Input::new(prompt.to_owned(), text, |_, _| Ok(None));
+        if let Some(col) = cursor {
+            input.textarea.move_cursor(CursorMove::Jump(0, col as u16));
+        }
+        input_lines(&input, width)
+            .into_iter()
+            .map(|line| {
+                line.spans
+                    .into_iter()
+                    .map(|span| {
+                        if span.style.add_modifier.contains(Modifier::REVERSED) {
+                            format!("[{}]", span.content)
+                        } else {
+                            span.content.into_owned()
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wraps_between_words_keeping_them_intact() {
+        assert_eq!(
+            render("Ask", "hello world everyone", None, 12),
+            vec![" Ask: hello ", " world ", " everyone[ ]"],
+        );
+    }
+
+    #[test]
+    fn wraps_first_word_below_prompt_when_it_fits_a_full_row() {
+        assert_eq!(
+            render("Clone URL", "repository", None, 16),
+            vec![" Clone URL: ", " repository[ ]"],
+        );
+    }
+
+    #[test]
+    fn splits_oversized_word_starting_on_a_fresh_row() {
+        assert_eq!(
+            render("URL", "https://example.com/foo", None, 11),
+            vec![" URL: ", " https://ex", " ample.com/", " foo[ ]"],
+        );
+    }
+
+    #[test]
+    fn splits_oversized_word_on_later_row_starting_fresh() {
+        assert_eq!(
+            render("Ask", "hello ok supercalifragilistic", None, 12),
+            vec![" Ask: hello ", " ok ", " supercalifr", " agilistic[ ]"],
+        );
+    }
+
+    #[test]
+    fn exact_width_oversized_word_has_no_extra_blank_row() {
+        assert_eq!(
+            render("URL", "0123456789", Some(0), 11),
+            vec![" URL: ", " [0]123456789"],
+        );
+        assert_eq!(
+            render("URL", "0123456789", None, 11),
+            vec![" URL: ", " 0123456789", " [ ]"],
+        );
+    }
+
+    #[test]
+    fn end_cursor_wraps_without_pulling_preceding_word() {
+        assert_eq!(
+            render("P", "1234567", None, 11),
+            vec![" P: 1234567", " [ ]"],
+        );
+    }
+
+    #[test]
+    fn cursor_on_space_at_wrap_boundary_stays_visible() {
+        assert_eq!(
+            render("Ask", "hello world", Some(5), 12),
+            vec![" Ask: hello[ ]", " world"],
+        );
+    }
+
+    #[test]
+    fn wraps_long_prompt_before_input() {
+        assert_eq!(
+            render("Delete project 'foo'", "yes", None, 16),
+            vec![" Delete project ", " 'foo': yes[ ]"],
+        );
+    }
 }
