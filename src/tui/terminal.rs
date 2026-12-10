@@ -15,6 +15,7 @@ use std::{
     io::{self, Stdout, stdout},
     panic,
 };
+use terminal_colorsaurus::{ColorPalette, QueryOptions};
 
 pub struct Terminal {
     backend: ratatui::Terminal<CrosstermBackend<Stdout>>,
@@ -42,6 +43,10 @@ impl Terminal {
     pub fn draw(&mut self, render: impl FnOnce(&mut Frame)) -> Result<()> {
         self.backend.draw(render)?;
         Ok(())
+    }
+
+    pub fn query_color_palette(&self) -> Option<ColorPalette> {
+        terminal_colorsaurus::color_palette(QueryOptions::default()).ok()
     }
 }
 

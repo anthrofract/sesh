@@ -7,9 +7,9 @@ use ratatui::{
     widgets::{Block, Borders, List, Paragraph, Wrap},
 };
 use std::{iter, path::Path};
+use terminal_colorsaurus::{Color as PaletteColor, ColorPalette};
 
-const SELECTION_COLOR: Color = Color::Rgb(40, 42, 54);
-const FUZZY_HIGHLIGHT_COLOR: Color = Color::Rgb(0xC9, 0x8E, 0x56);
+const FUZZY_HIGHLIGHT_COLOR: Color = Color::LightYellow;
 const BORDER_COLOR: Color = Color::DarkGray;
 const HELP_COLUMN_GAP: usize = 4;
 
@@ -43,14 +43,22 @@ pub fn view(model: &mut Model, frame: &mut Frame) {
     ])
     .areas(frame.area());
     frame.render_widget(header(model), header_area);
-    let list = List::new(lines(model)).highlight_style(Style::new().bold().bg(SELECTION_COLOR));
+    let list =
+        List::new(lines(model)).highlight_style(Style::new().bold().bg(model.selection_color));
     model.list_area = list_area;
     frame.render_stateful_widget(list, list_area, &mut model.cursor);
     if let Some(paragraph) = paragraph {
         frame.render_widget(paragraph, panel_area);
     }
     if let Some(Panel::Input(input)) = &model.panel {
-        render_input(input, picker_rows, input_lines, frame, panel_area);
+        render_input(
+            input,
+            picker_rows,
+            input_lines,
+            model.selection_color,
+            frame,
+            panel_area,
+        );
     }
 }
 
@@ -102,6 +110,7 @@ fn render_input(
     input: &Input,
     picker_rows: u16,
     lines: Vec<Line<'static>>,
+    selection_color: Color,
     frame: &mut Frame,
     area: Rect,
 ) {
@@ -114,14 +123,14 @@ fn render_input(
     .areas(block.inner(area));
     frame.render_widget(block, area);
     if let Some(picker) = &input.picker {
-        render_candidates(picker, frame, candidates_area);
+        render_candidates(picker, selection_color, frame, candidates_area);
         frame.render_widget(panel_block(), divider_area);
     }
     frame.render_widget(Paragraph::new(lines), input_area);
 }
 
 /// The window of matches containing the selected one, with matched characters highlighted.
-fn render_candidates(picker: &Picker, frame: &mut Frame, area: Rect) {
+fn render_candidates(picker: &Picker, selection_color: Color, frame: &mut Frame, area: Rect) {
     let rows = usize::from(area.height);
     let start = picker
         .selected
@@ -130,7 +139,7 @@ fn render_candidates(picker: &Picker, frame: &mut Frame, area: Rect) {
     for (y, (index, m)) in (area.y..).zip(visible) {
         let selected = index == picker.selected;
         let style = if selected {
-            Style::new().bg(SELECTION_COLOR)
+            Style::new().bg(selection_color)
         } else {
             Style::new()
         };
@@ -293,4 +302,29 @@ pub(super) fn tilde(path: &Path, home: &Path) -> String {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),
     }
+}
+
+/// Row background tinted toward the terminal's foreground so it fits any theme
+pub fn selection_color(palette: Option<&ColorPalette>) -> Color {
+    // Gruvbox dark hard background and foreground, used when the query fails
+    let fallback_background = PaletteColor::rgb(0x1616, 0x1616, 0x1616);
+    let fallback_foreground = PaletteColor::rgb(0xebeb, 0xdbdb, 0xb2b2);
+    let (background, foreground) = palette
+        .map_or((&fallback_background, &fallback_foreground), |palette| {
+            (&palette.background, &palette.foreground)
+        });
+    blend(background, foreground, 0.07)
+}
+
+fn blend(background: &PaletteColor, foreground: &PaletteColor, amount: f32) -> Color {
+    let mix = |background: u16, foreground: u16| {
+        let background = f32::from(background);
+        let mixed = background + (f32::from(foreground) - background) * amount;
+        (mixed / 257.0).round() as u8
+    };
+    Color::Rgb(
+        mix(background.r, foreground.r),
+        mix(background.g, foreground.g),
+        mix(background.b, foreground.b),
+    )
 }

@@ -17,6 +17,7 @@ use ratatui::{
         self, Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
     },
     layout::{Position, Rect},
+    style::Color,
     widgets::ListState,
 };
 use ratatui_textarea::{CursorMove, TextArea};
@@ -28,7 +29,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use terminal::Terminal;
-use view::view;
+use terminal_colorsaurus::ColorPalette;
+use view::{selection_color, view};
 
 struct Model {
     sesh: Sesh,
@@ -45,6 +47,7 @@ struct Model {
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
+    selection_color: Color,
     last_refresh: Instant,
     quit: bool,
 }
@@ -116,7 +119,7 @@ enum Row {
 }
 
 impl Model {
-    fn new(sesh: Sesh) -> Result<Self> {
+    fn new(sesh: Sesh, color_palette: Option<ColorPalette>) -> Result<Self> {
         let mut model = Self {
             sesh,
             running: HashMap::new(),
@@ -132,6 +135,7 @@ impl Model {
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
             panel: None,
+            selection_color: selection_color(color_palette.as_ref()),
             last_refresh: Instant::now(),
             quit: false,
         };
@@ -358,14 +362,14 @@ enum Message {
 
 /// Replays `keys` as key presses before the first draw, such as `O` to find and open a workspace.
 pub fn run(sesh: Sesh, keys: Option<&str>, refresh_interval: Option<Duration>) -> Result<()> {
-    let mut model = Model::new(sesh)?;
+    let mut terminal = Terminal::new()?;
+    let mut model = Model::new(sesh, terminal.query_color_palette())?;
     // Run in the home dir, so deleting a workspace can't remove the cwd
     env::set_current_dir(&model.home).context("could not change to the home directory")?;
     for key in keys.into_iter().flat_map(str::chars) {
         let next = message(&mut model, KeyEvent::from(KeyCode::Char(key)));
         handle(&mut model, next)?;
     }
-    let mut terminal = Terminal::new()?;
     while !model.quit {
         terminal.draw(|frame| view(&mut model, frame))?;
         let next = next_message(&mut model, refresh_interval)?;
