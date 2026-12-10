@@ -14,14 +14,24 @@ pub struct Picker {
 pub struct Candidate {
     pub display: String,
     pub value: String,
-    /// Unmatched text shown after the display text.
+    /// Secondary text shown after the display text, also matched by the query.
     pub detail: Option<String>,
 }
 
 pub struct Match {
     candidate: usize,
-    /// Character positions in the candidate's display text that match the query.
-    pub positions: Vec<usize>,
+    positions: Vec<usize>,
+    detail_offset: usize,
+}
+
+impl Match {
+    pub fn matches_display(&self, index: usize) -> bool {
+        self.positions.contains(&index)
+    }
+
+    pub fn matches_detail(&self, index: usize) -> bool {
+        self.positions.contains(&(self.detail_offset + index))
+    }
 }
 
 impl Picker {
@@ -51,6 +61,8 @@ impl Picker {
             .filter_map(|(candidate, c)| {
                 let (score, positions) = if query.is_empty() {
                     (0, Vec::new())
+                } else if let Some(detail) = &c.detail {
+                    matcher.fuzzy_indices(&format!("{} {detail}", c.display), query)?
                 } else {
                     matcher.fuzzy_indices(&c.display, query)?
                 };
@@ -59,6 +71,7 @@ impl Picker {
                     Match {
                         candidate,
                         positions,
+                        detail_offset: c.display.chars().count() + 1,
                     },
                 ))
             })

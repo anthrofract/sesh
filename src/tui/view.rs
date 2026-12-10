@@ -1,4 +1,8 @@
-use super::{Group, Input, Model, Panel, Row, command_tree::HelpGroup, picker::Picker};
+use super::{
+    Group, Input, Model, Panel, Row,
+    command_tree::HelpGroup,
+    picker::{Match, Picker},
+};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -166,20 +170,20 @@ fn render_candidates(picker: &Picker, selection_color: Color, frame: &mut Frame,
             Span::raw("   ")
         };
         let candidate = picker.candidate(m);
-        let text = candidate.display.chars().enumerate().map(|(i, c)| {
-            let style = if m.positions.contains(&i) {
-                highlight
-            } else {
-                style
-            };
-            Span::styled(c.to_string(), style)
-        });
+        let spans = |text, base, matches: fn(&Match, usize) -> bool| {
+            str::chars(text).enumerate().map(move |(i, c)| {
+                let style = if matches(m, i) { highlight } else { base };
+                Span::styled(c.to_string(), style)
+            })
+        };
+        let text = spans(&candidate.display, style, Match::matches_display);
         let detail = candidate.detail.iter().flat_map(|detail| {
             let padding = picker.detail_column - candidate.display.chars().count();
-            [
-                Span::raw(" ".repeat(padding + 2)),
-                Span::styled(detail.clone(), style.magenta()),
-            ]
+            iter::once(Span::raw(" ".repeat(padding + 2))).chain(spans(
+                detail,
+                style.magenta(),
+                Match::matches_detail,
+            ))
         });
         let row = Rect {
             y,
