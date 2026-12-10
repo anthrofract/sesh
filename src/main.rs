@@ -105,7 +105,7 @@ fn run_cli(mut sesh: Sesh, command: CliCommand) -> Result<()> {
     match command {
         CliCommand::Ls => print_json(&sesh.list()?)?,
         CliCommand::New { project, workspace } => {
-            print_json(&sesh.new_workspace(&project, workspace.as_deref())?)?;
+            print_json(&sesh.new_workspace(&project, workspace.as_deref(), None)?)?;
         }
         CliCommand::Open { project, workspace } => {
             sesh.open(&project, workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE))?;

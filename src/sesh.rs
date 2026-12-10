@@ -104,11 +104,16 @@ impl Sesh {
         &mut self,
         project: &str,
         workspace: Option<&str>,
+        revision: Option<&str>,
     ) -> Result<WorkspaceInfo> {
         let project = self.projects.get_mut(project)?;
         let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
-        project.new_workspace(&workspace)?;
+        project.new_workspace(&workspace, revision)?;
         WorkspaceInfo::new(project, &workspace, false)
+    }
+
+    pub fn revision_targets(&self, project: &str) -> Result<Vec<String>> {
+        self.projects.get(project)?.revision_targets()
     }
 
     pub fn open(&self, project: &str, workspace: &str) -> Result<()> {

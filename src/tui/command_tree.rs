@@ -57,12 +57,41 @@ impl CommandTree {
             Some(Message::Delete),
         );
         tree.bind("Commands", "New", &[n], None);
-        tree.bind("New", "Random named workspace", &[n, n], Some(Message::New));
+        tree.bind(
+            "New",
+            "Random named workspace",
+            &[n, n],
+            Some(Message::New {
+                named: false,
+                on_target: false,
+            }),
+        );
+        tree.bind(
+            "New",
+            "Random named workspace on target",
+            &[n, KeyCode::Char('N')],
+            Some(Message::New {
+                named: false,
+                on_target: true,
+            }),
+        );
         tree.bind(
             "New",
             "Custom named workspace",
             &[n, KeyCode::Char('c')],
-            Some(Message::NewNamed),
+            Some(Message::New {
+                named: true,
+                on_target: false,
+            }),
+        );
+        tree.bind(
+            "New",
+            "Custom named workspace on target",
+            &[n, KeyCode::Char('C')],
+            Some(Message::New {
+                named: true,
+                on_target: true,
+            }),
         );
         tree.bind(
             "Commands",

@@ -2,12 +2,15 @@ use crate::command::run_captured;
 use anyhow::Result;
 use std::{fs, path::Path, process::Command, time::SystemTime};
 
+const TARGET_REVSET: &str =
+    "present(@) | ancestors(immutable_heads().., 32) | bookmarks() | remote_bookmarks() | root()";
+
 pub fn is_workspace(dir: &Path) -> bool {
     dir.join(".jj").is_dir()
 }
 
 /// `repo` is any workspace of the repo.
-pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
+pub fn add_workspace(repo: &Path, name: &str, dir: &Path, revision: Option<&str>) -> Result<()> {
     // `workspace add` fails if the working copy of `repo` is stale
     run_captured(jj(repo).args(["workspace", "update-stale"]))?;
     run_captured(
@@ -19,7 +22,7 @@ pub fn add_workspace(repo: &Path, name: &str, dir: &Path) -> Result<()> {
                 name,
                 "--colocate",
                 "-r",
-                "trunk()",
+                revision.unwrap_or("trunk()"),
             ])
             .arg(dir),
     )?;
@@ -39,6 +42,36 @@ pub fn clone(url: &str, dir: &Path) -> Result<()> {
             .arg(dir),
     )?;
     Ok(())
+}
+
+pub fn revision_targets(repo: &Path) -> Result<Vec<String>> {
+    let template = concat!(
+        r#"change_id.shortest(8) ++ "\n""#,
+        r#" ++ commit_id.shortest(8) ++ "\n""#,
+        r#" ++ local_bookmarks.map(|b| b.name()).join("\n") ++ "\n""#,
+        r#" ++ remote_bookmarks.filter(|b| b.remote() != "git").map(|b| b.name() ++ "@" ++ b.remote()).join("\n") ++ "\n""#,
+        r#" ++ tags.map(|t| t.name()).join("\n") ++ "\n""#,
+        r#" ++ working_copies.map(|w| w).join("\n") ++ "\n""#,
+    );
+    let output = run_captured(jj(repo).args([
+        "--ignore-working-copy",
+        "--color=never",
+        "log",
+        "--no-graph",
+        "--revisions",
+        TARGET_REVSET,
+        "-T",
+        template,
+    ]))?;
+    let mut targets: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    targets.sort();
+    targets.dedup();
+    Ok(targets)
 }
 
 /// When jj last recorded an operation, from when it last replaced the op heads of the repo in

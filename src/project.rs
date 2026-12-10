@@ -180,7 +180,7 @@ impl Project {
         }
     }
 
-    pub fn new_workspace(&mut self, name: &str) -> Result<()> {
+    pub fn new_workspace(&mut self, name: &str, revision: Option<&str>) -> Result<()> {
         if Path::new(name).file_name() != Some(name.as_ref()) {
             bail!(UserError(format!(
                 "Invalid workspace name '{name}': it must be a single directory name."
@@ -196,9 +196,14 @@ impl Project {
             &self.default_workspace_path(),
             name,
             &self.path().join(name),
+            revision,
         )?;
         self.workspaces.push(name.to_owned());
         Ok(())
+    }
+
+    pub fn revision_targets(&self) -> Result<Vec<String>> {
+        jj::revision_targets(&self.default_workspace_path())
     }
 
     pub fn delete_workspace(&mut self, name: &str) -> Result<()> {
@@ -337,7 +342,7 @@ mod tests {
         let project = projects.get_mut("demo").unwrap();
         let dir = project.path().join("brave-otter");
 
-        project.new_workspace("brave-otter").unwrap();
+        project.new_workspace("brave-otter", None).unwrap();
 
         assert_eq!(project.workspaces(), ["default", "brave-otter"]);
         assert!(jj::is_workspace(&dir));
@@ -350,6 +355,83 @@ mod tests {
         assert!(!dir.exists());
         assert_eq!(jj_workspaces(), "default\n");
         assert!(project.delete_workspace(DEFAULT_WORKSPACE).is_err());
+    }
+
+    #[test]
+    fn creates_workspace_on_target_revision() {
+        let root = TempDir::new().unwrap();
+        let default = root.path().join("demo").join(DEFAULT_WORKSPACE);
+        fs::create_dir_all(&default).unwrap();
+        let run_jj = |repo: &Path, args: &[&str]| {
+            let output = std::process::Command::new("jj")
+                .arg("-R")
+                .arg(repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let init = std::process::Command::new("jj")
+            .args(["git", "init", "--colocate"])
+            .arg(&default)
+            .output()
+            .unwrap();
+        assert!(init.status.success(), "{init:?}");
+        run_jj(&default, &["describe", "-m", "target commit"]);
+        run_jj(
+            &default,
+            &["bookmark", "create", "feature/topic", "-r", "@"],
+        );
+        run_jj(&default, &["new"]);
+
+        let target_change = run_jj(
+            &default,
+            &[
+                "log",
+                "--no-graph",
+                "-r",
+                "feature/topic",
+                "-T",
+                "change_id.shortest(8)",
+            ],
+        );
+        let target_commit = run_jj(
+            &default,
+            &[
+                "log",
+                "--no-graph",
+                "-r",
+                "feature/topic",
+                "-T",
+                "commit_id.shortest(8)",
+            ],
+        );
+
+        let mut projects = Projects::discover(&[root.path().to_path_buf()]).unwrap();
+        let project = projects.get_mut("demo").unwrap();
+        let targets = project.revision_targets().unwrap();
+
+        assert!(targets.contains(&"feature/topic".to_owned()), "{targets:?}");
+        assert!(targets.contains(&target_change), "{targets:?}");
+        assert!(targets.contains(&target_commit), "{targets:?}");
+
+        project
+            .new_workspace("from-target", Some("feature/topic"))
+            .unwrap();
+
+        let parent_commit = run_jj(
+            &project.path().join("from-target"),
+            &[
+                "log",
+                "--no-graph",
+                "-r",
+                "@-",
+                "-T",
+                "commit_id.shortest(8)",
+            ],
+        );
+        assert_eq!(parent_commit, target_commit);
     }
 
     #[test]

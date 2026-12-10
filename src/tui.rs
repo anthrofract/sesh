@@ -350,8 +350,7 @@ enum Message {
     ClosePanel,
     Refresh,
     Open,
-    New,
-    NewNamed,
+    New { named: bool, on_target: bool },
     Clone { named: bool },
     SubmitInput,
     Delete,
@@ -521,16 +520,13 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         Message::Find { open, active } => find(model, open, active),
         Message::Refresh => model.load()?,
         Message::Open => return open(model),
-        Message::New => {
+        Message::New { named, on_target } => {
             let project = model.selected_project()?;
-            return new_workspace(model, project, None);
-        }
-        Message::NewNamed => {
-            let project = model.selected_project()?;
-            let prompt = format!("New in '{project}'");
-            model.ask(Input::new(prompt, "", move |model, name| {
-                new_workspace(model, project, Some(&name))
-            }));
+            match (named, on_target) {
+                (false, false) => return new_workspace(model, project, None, None),
+                (false, true) => ask_new_target(model, project, None)?,
+                (true, _) => ask_new_name(model, project, on_target),
+            }
         }
         Message::Clone { named } => ask_clone_url(model, named),
         Message::Start => {
@@ -790,12 +786,43 @@ fn start_session(
     Ok(model.done(message, Some(Row::Workspace { project, workspace })))
 }
 
+fn ask_new_name(model: &mut Model, project: String, on_target: bool) {
+    let prompt = format!("New in '{project}'");
+    model.ask(Input::new(prompt, "", move |model, name| {
+        if on_target {
+            ask_new_target(model, project, Some(name))?;
+            Ok(None)
+        } else {
+            new_workspace(model, project, Some(&name), None)
+        }
+    }));
+}
+
+fn ask_new_target(model: &mut Model, project: String, name: Option<String>) -> Result<()> {
+    let candidates = model
+        .sesh
+        .revision_targets(&project)?
+        .into_iter()
+        .map(|target| Candidate {
+            display: target.clone(),
+            value: target,
+            detail: None,
+        })
+        .collect();
+    let prompt = format!("New in '{project}' on");
+    model.ask(Input::picker(prompt, candidates, move |model, target| {
+        new_workspace(model, project, name.as_deref(), Some(&target))
+    }));
+    Ok(())
+}
+
 fn new_workspace(
     model: &mut Model,
     project: String,
     name: Option<&str>,
+    revision: Option<&str>,
 ) -> Result<Option<Message>> {
-    let workspace = model.sesh.new_workspace(&project, name)?;
+    let workspace = model.sesh.new_workspace(&project, name, revision)?;
     let message = format!("Created workspace '{}'.", workspace.id);
     let select = Row::Workspace {
         project,
