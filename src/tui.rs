@@ -103,6 +103,12 @@ impl Input {
             None => Some(self.textarea.lines()[0].trim().to_owned()).filter(|v| !v.is_empty()),
         }
     }
+
+    fn filter_picker(&mut self) {
+        if let Some(picker) = &mut self.picker {
+            picker.filter(&self.textarea.lines()[0]);
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -315,16 +321,15 @@ impl Model {
         self.panel = Some(Panel::Input(Box::new(input)));
     }
 
-    /// Pastes into a plain text input, joining lines with spaces since the input holds 1 line
+    /// Pastes into the open input, joining lines with spaces since the input holds 1 line
     fn paste(&mut self, text: &str) {
-        if let Some(Panel::Input(input)) = &mut self.panel
-            && input.picker.is_none()
-        {
+        if let Some(Panel::Input(input)) = &mut self.panel {
             let lines: Vec<_> = text
                 .split(['\r', '\n'])
                 .filter(|line| !line.is_empty())
                 .collect();
             input.textarea.insert_str(lines.join(" "));
+            input.filter_picker();
         }
     }
 
@@ -448,11 +453,9 @@ fn message(model: &mut Model, key: KeyEvent) -> Option<Message> {
                 picker.select_next();
                 None
             }
-            (_, picker) => {
+            _ => {
                 input.textarea.input(key);
-                if let Some(picker) = picker {
-                    picker.filter(&input.textarea.lines()[0]);
-                }
+                input.filter_picker();
                 None
             }
         },
