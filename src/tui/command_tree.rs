@@ -30,22 +30,22 @@ impl CommandTree {
         let mut tree = Self {
             root: Node::default(),
         };
-        let c = KeyCode::Char('c');
+        let clone = KeyCode::Char('C');
         let d = KeyCode::Char('d');
         let n = KeyCode::Char('n');
         let s = KeyCode::Char('s');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
-        tree.bind("Commands", "Clone", &[c], None);
+        tree.bind("Commands", "Clone", &[clone], None);
         tree.bind(
             "Clone",
             "Repo with default name",
-            &[c, c],
+            &[clone, clone],
             Some(Message::Clone { named: false }),
         );
         tree.bind(
             "Clone",
             "Repo with custom name",
-            &[c, KeyCode::Char('C')],
+            &[clone, KeyCode::Char('c')],
             Some(Message::Clone { named: true }),
         );
         tree.bind("Commands", "Delete", &[d], None);
@@ -57,18 +57,12 @@ impl CommandTree {
             Some(Message::Delete),
         );
         tree.bind("Commands", "New", &[n], None);
-        tree.bind("New", "Random workspace", &[n, n], Some(Message::New));
+        tree.bind("New", "Random named workspace", &[n, n], Some(Message::New));
         tree.bind(
             "New",
-            "Named workspace",
-            &[n, KeyCode::Char('N')],
+            "Custom named workspace",
+            &[n, KeyCode::Char('c')],
             Some(Message::NewNamed),
-        );
-        tree.bind(
-            "New",
-            "Random workspace, start with prompt",
-            &[n, s],
-            Some(Message::NewStart),
         );
         tree.bind(
             "Commands",

@@ -352,7 +352,6 @@ enum Message {
     Open,
     New,
     NewNamed,
-    NewStart,
     Clone { named: bool },
     SubmitInput,
     Delete,
@@ -531,14 +530,6 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             let prompt = format!("New in '{project}'");
             model.ask(Input::new(prompt, "", move |model, name| {
                 new_workspace(model, project, Some(&name))
-            }));
-        }
-        Message::NewStart => {
-            let project = model.selected_project()?;
-            let prompt = format!("Prompt for new workspace in '{project}'");
-            model.ask(Input::new(prompt, "", move |model, prompt| {
-                let workspace = model.sesh.new_workspace(&project, None)?;
-                start_session(model, project, workspace.name, Some(&prompt))
             }));
         }
         Message::Clone { named } => ask_clone_url(model, named),
