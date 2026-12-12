@@ -98,20 +98,20 @@ impl CommandTree {
         );
         tree.bind(
             "Commands",
-            "Find and open (active)",
+            "Find and open",
             &[KeyCode::Char('o')],
             Some(Message::Find {
                 open: true,
-                active: true,
+                active: false,
             }),
         );
         tree.bind(
             "Commands",
-            "Find and open",
+            "Find and open (active)",
             &[KeyCode::Char('O')],
             Some(Message::Find {
                 open: true,
-                active: false,
+                active: true,
             }),
         );
         tree.bind("Commands", "Start", &[s], None);

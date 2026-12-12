@@ -364,7 +364,6 @@ enum Message {
     StartWithPrompt,
 }
 
-/// Replays `keys` as key presses before the first draw, such as `O` to find and open a workspace.
 pub fn run(sesh: Sesh, keys: Option<&str>, refresh_interval: Option<Duration>) -> Result<()> {
     let mut terminal = Terminal::new()?;
     let mut model = Model::new(sesh, terminal.query_color_palette())?;
