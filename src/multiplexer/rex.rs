@@ -103,19 +103,29 @@ impl Backend for Rex {
             .into_iter()
             .next()
             .with_context(|| format!("no rex session named {name}"))?;
-        let block = env::var("REX_BLOCK").context("REX_BLOCK is not set")?;
-        let inspected: Inspected = parse(&rex(&["block", "inspect", &block, "--json"])?)?;
-        let client = inspected
+        let client = current_block()?
             .block
             .owner
             .context("no Rex app shows the terminal sesh runs in")?;
-        let session_id = format!("session_id={session_id}");
-        rex(&["-C", &client, "do", "session.select", &session_id])?;
-        Ok(())
+        select_session(&client, &session_id)
     }
 
     fn kill(&self, name: &str) -> Result<()> {
-        run_captured(Command::new("rex").arg("kill").args(session_ids(name)?))?;
+        let mut ids = session_ids(name)?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let current = current_block()?;
+        if let Some(index) = ids.iter().position(|id| *id == current.session_id) {
+            // Kill our own session last because it terminates the rex command
+            ids[index..].rotate_left(1);
+            if let Some(client) = current.block.owner
+                && let Err(err) = select_previous_session(&client, &current.session_id)
+            {
+                eprintln!("could not switch Rex sessions before closing: {err:#}");
+            }
+        }
+        run_captured(Command::new("rex").arg("kill").args(ids))?;
         Ok(())
     }
 
@@ -170,6 +180,28 @@ fn columns(mut blocks: impl ExactSizeIterator<Item = Value>) -> Value {
     })
 }
 
+fn current_block() -> Result<Inspected> {
+    let block = env::var("REX_BLOCK").context("REX_BLOCK is not set")?;
+    parse(&rex(&["block", "inspect", &block, "--json"])?)
+}
+
+fn select_session(client: &str, session_id: &str) -> Result<()> {
+    let session_id = format!("session_id={session_id}");
+    rex(&["-C", client, "do", "session.select", &session_id])?;
+    Ok(())
+}
+
+fn select_previous_session(client: &str, current: &str) -> Result<()> {
+    let previous: OptionalSessionId = api(
+        "focus_history.reverse",
+        &json!({ "not_session_id": current }),
+    )?;
+    if let Some(id) = previous.session_id {
+        select_session(client, &id)?;
+    }
+    Ok(())
+}
+
 /// Labels needn't be unique, so there can be several.
 fn session_ids(name: &str) -> Result<Vec<String>> {
     let list: SessionList = api("session.list", &json!({}))?;
@@ -218,7 +250,13 @@ struct CreatedWindow {
 
 #[derive(Deserialize)]
 struct Inspected {
+    session_id: String,
     block: InspectedBlock,
+}
+
+#[derive(Deserialize)]
+struct OptionalSessionId {
+    session_id: Option<String>,
 }
 
 #[derive(Deserialize)]
