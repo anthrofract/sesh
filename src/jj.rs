@@ -2,6 +2,8 @@ use crate::command::run_captured;
 use anyhow::Result;
 use std::{fs, path::Path, process::Command, time::SystemTime};
 
+const LOCAL_TRUNK: &str =
+    r#"coalesce(bookmarks(exact:"main"), bookmarks(exact:"master"), bookmarks(exact:"trunk"), trunk())"#;
 const TARGET_REVSET: &str =
     "present(@) | ancestors(immutable_heads().., 32) | bookmarks() | remote_bookmarks() | root()";
 
@@ -22,7 +24,7 @@ pub fn add_workspace(repo: &Path, name: &str, dir: &Path, revision: Option<&str>
                 name,
                 "--colocate",
                 "-r",
-                revision.unwrap_or("trunk()"),
+                revision.unwrap_or(LOCAL_TRUNK),
             ])
             .arg(dir),
     )?;
