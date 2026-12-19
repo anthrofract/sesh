@@ -188,7 +188,10 @@ fn read_pipe(mut pipe: impl Read, tx: &Sender<Progress>) -> io::Result<Vec<u8>> 
 
 fn header(command: &Command) -> String {
     let mut line = String::new();
-    for value in std::iter::once(command.get_program()).chain(command.get_args()) {
+    let hide_color =
+        command.get_program() == "jj" && command.get_args().take(2).eq(["--color", "always"]);
+    let args = command.get_args().skip(if hide_color { 2 } else { 0 });
+    for value in std::iter::once(command.get_program()).chain(args) {
         if !line.is_empty() {
             line.push(' ');
         }
@@ -234,6 +237,15 @@ mod tests {
             })
             .collect();
         assert_eq!(updates, ["one ", "€ two�", "�"]);
+    }
+
+    #[test]
+    fn header_hides_only_the_leading_jj_color_option() {
+        let mut command = Command::new("jj");
+        command.args([
+            "--color", "always", "git", "clone", "--", "--color", "always",
+        ]);
+        assert_eq!(header(&command), "jj git clone -- --color always");
     }
 
     #[test]

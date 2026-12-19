@@ -13,14 +13,13 @@ pub fn is_workspace(dir: &Path) -> bool {
 pub fn add_workspace(
     runner: &Runner,
     repo: &Path,
-    name: &str,
     dir: &Path,
     revision: Option<&str>,
 ) -> Result<()> {
     // `workspace add` fails if the working copy of `repo` is stale
     runner.run(jj(runner, Some(repo)).args(["workspace", "update-stale"]))?;
     let mut command = jj(runner, Some(repo));
-    command.args(["workspace", "add", "--name", name]);
+    command.args(["workspace", "add"]);
     if let Some(revision) = revision {
         command.args(["-r", revision]);
     }

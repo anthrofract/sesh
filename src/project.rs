@@ -244,7 +244,6 @@ impl Project {
         jj::add_workspace(
             runner,
             &self.default_workspace_path(),
-            name,
             &self.path.join(name),
             revision,
         )?;
