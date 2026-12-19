@@ -20,8 +20,8 @@ Inspiration: [majjit](https://github.com/anthrofract/majjit) for the TUI feel, [
 There are two levels of organization: projects, and the workspaces within each project.
 
 - A **root** is a directory listed in the config, such as `~/projects`, `~/repos`, or `~/work`.
-- A **project** is a jj repo, colocated with git, whose default workspace lives at `<root>/<project>/default`. Project names must be unique across all roots; a duplicate is an error. Only jj repos are supported.
-- A **workspace** is a jj workspace at `<root>/<project>/<workspace>`, a sibling of `default`. Secondary workspaces are colocated git worktrees. The directory name and the jj workspace name are always the same.
+- A **project** is a jj repo whose default workspace lives at `<root>/<project>/default`. Project names must be unique across all roots; a duplicate is an error. Only jj repos are supported.
+- A **workspace** is a jj workspace at `<root>/<project>/<workspace>`, a sibling of `default`. The directory name and the jj workspace name are always the same. jj controls Git colocation for clones and new workspaces.
 - A **session** is the multiplexer session for one workspace, named `<project>/<workspace>`. Each workspace has at most one session, and each session belongs to exactly one workspace. Its working directory is the workspace. Opening a workspace starts its session if it isn't running, and deleting a workspace kills its session. A new workspace has no session until it is opened, and a session can stop on its own, for example when the tmux server exits.
 
 Example:
@@ -40,11 +40,11 @@ The `default` workspace holds the repo itself, so it cannot be deleted.
 
 ## Operations
 
-- **New**: create a workspace without starting its session. Unless a revision is given, sesh uses the first local bookmark it finds among `main`, `master`, and `trunk`, in that order, falling back to `trunk()`. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
+- **New**: create a workspace without starting its session. Unless a revision is given, jj chooses the parent revisions using its `workspace add` defaults. Unless a name is given, the name is two random words from the BIP39 English word list, such as `mobile-bean`. An initial agent prompt can be given.
 - **Open**: create the workspace's session from the layout if it is not running, then switch to it. In rex, switching asks the Rex app to show the session, which needs Remote Control turned on in the app's settings.
 - **Start**: create the workspace's session from the layout in the background, optionally giving the agent an initial prompt, without switching to it. It fails if the session is already running, or if a prompt is given but no agent pane is configured.
 - **Delete**: forget the jj workspace, delete its directory, and kill the session as the very last step, so that deleting the workspace you are in still completes. There are no safety checks for now.
-- **Clone**: clone a git repo as a colocated jj repo into `<root>/<project>/default`, without starting its session. The root must be one of the configured roots, named by its directory name. The project name defaults to the repo name in the URL.
+- **Clone**: clone a git repo as a jj repo into `<root>/<project>/default`, without starting its session. The root must be one of the configured roots, named by its directory name. The project name defaults to the repo name in the URL.
 - **List**: show projects, workspaces, sessions, and agent status.
 
 ## Configuration

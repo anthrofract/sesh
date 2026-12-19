@@ -26,6 +26,10 @@ pub struct Entry {
 pub struct Runner(Option<Sender<Progress>>);
 
 impl Runner {
+    pub fn is_reporting(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Run an action on a worker, redrawing at each command start and on each tick
     pub fn with_progress<T: Send>(
         action: impl FnOnce(&Runner) -> Result<T> + Send,

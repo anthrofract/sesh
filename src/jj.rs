@@ -2,7 +2,6 @@ use crate::command::{Runner, query};
 use anyhow::Result;
 use std::{fs, path::Path, process::Command, time::SystemTime};
 
-const LOCAL_TRUNK: &str = r#"coalesce(bookmarks(exact:"main"), bookmarks(exact:"master"), bookmarks(exact:"trunk"), trunk())"#;
 const TARGET_REVSET: &str =
     "present(@) | ancestors(immutable_heads().., 32) | bookmarks() | remote_bookmarks() | root()";
 
@@ -19,40 +18,34 @@ pub fn add_workspace(
     revision: Option<&str>,
 ) -> Result<()> {
     // `workspace add` fails if the working copy of `repo` is stale
-    runner.run(jj(repo).args(["workspace", "update-stale"]))?;
-    runner.run(
-        jj(repo)
-            .args([
-                "workspace",
-                "add",
-                "--name",
-                name,
-                "--colocate",
-                "-r",
-                revision.unwrap_or(LOCAL_TRUNK),
-            ])
-            .arg(dir),
-    )?;
+    runner.run(jj(runner, Some(repo)).args(["workspace", "update-stale"]))?;
+    let mut command = jj(runner, Some(repo));
+    command.args(["workspace", "add", "--name", name]);
+    if let Some(revision) = revision {
+        command.args(["-r", revision]);
+    }
+    runner.run(command.arg(dir))?;
     Ok(())
 }
 
 pub fn forget_workspace(runner: &Runner, repo: &Path, name: &str) -> Result<()> {
-    runner.run(jj(repo).args(["--ignore-working-copy", "workspace", "forget", name]))?;
+    runner.run(jj(runner, Some(repo)).args([
+        "--ignore-working-copy",
+        "workspace",
+        "forget",
+        name,
+    ]))?;
     Ok(())
 }
 
 pub fn clone(runner: &Runner, url: &str, dir: &Path) -> Result<()> {
     // `--` keeps a URL starting with `-` from being read as a flag
-    runner.run(
-        Command::new("jj")
-            .args(["git", "clone", "--colocate", "--", url])
-            .arg(dir),
-    )?;
+    runner.run(jj(runner, None).args(["git", "clone", "--", url]).arg(dir))?;
     Ok(())
 }
 
 pub fn fetch(runner: &Runner, repo: &Path) -> Result<()> {
-    runner.run(jj(repo).args(["--ignore-working-copy", "git", "fetch"]))?;
+    runner.run(jj(runner, Some(repo)).args(["--ignore-working-copy", "git", "fetch"]))?;
     Ok(())
 }
 
@@ -65,7 +58,7 @@ pub fn revision_targets(repo: &Path) -> Result<Vec<String>> {
         r#" ++ tags.map(|t| t.name()).join("\n") ++ "\n""#,
         r#" ++ working_copies.map(|w| w).join("\n") ++ "\n""#,
     );
-    let output = query(jj(repo).args([
+    let output = query(Command::new("jj").arg("-R").arg(repo).args([
         "--ignore-working-copy",
         "--color=never",
         "log",
@@ -94,8 +87,13 @@ pub fn last_operation(default_workspace: &Path) -> Option<SystemTime> {
         .ok()
 }
 
-fn jj(repo: &Path) -> Command {
+fn jj(runner: &Runner, repo: Option<&Path>) -> Command {
     let mut command = Command::new("jj");
-    command.arg("-R").arg(repo);
+    if runner.is_reporting() {
+        command.args(["--color", "always"]);
+    }
+    if let Some(repo) = repo {
+        command.arg("-R").arg(repo);
+    }
     command
 }

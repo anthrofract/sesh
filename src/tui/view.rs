@@ -138,6 +138,7 @@ fn command_paragraph(entries: &[Entry], frame: usize) -> Paragraph<'_> {
         text.push_line(Line::from(vec![prompt, entry.command.as_str().into()]));
         let output = entry.output.trim_end_matches(['\r', '\n']);
         if !output.is_empty() {
+            text.push_line("");
             let output = if output.contains('\x1b') {
                 entry.output.to_text().unwrap_or_else(|_| Text::raw(output))
             } else {
@@ -149,6 +150,7 @@ fn command_paragraph(entries: &[Entry], frame: usize) -> Paragraph<'_> {
             }
         }
         if entry.success.is_none() {
+            text.push_line("");
             text.push_line(Line::from(vec![
                 " ".into(),
                 SPINNER[frame % SPINNER.len()].blue(),

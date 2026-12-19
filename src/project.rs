@@ -431,7 +431,6 @@ mod tests {
 
         assert_eq!(project.workspaces(), ["default", "brave-otter"]);
         assert!(jj::is_workspace(&dir));
-        assert!(dir.join(".git").is_file(), "not colocated");
         assert_eq!(jj_workspaces(), "brave-otter\ndefault\n");
 
         project.delete_workspace(&runner, "brave-otter").unwrap();
@@ -545,7 +544,6 @@ mod tests {
         assert_eq!(project.name(), "hashi");
         let default = project.default_workspace_path();
         assert!(jj::is_workspace(&default));
-        assert!(default.join(".git").is_dir(), "not colocated");
         let rediscovered = Projects::discover(&[root.path().to_path_buf()], &[]).unwrap();
         assert_eq!(rediscovered.get("hashi").unwrap().path(), project.path());
         assert!(
