@@ -1,6 +1,6 @@
 use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command, focus};
 use crate::{
-    command::{output, run_captured},
+    command::{Runner, output},
     config::{Pane, Window},
 };
 use anyhow::{Context, Result};
@@ -17,11 +17,13 @@ impl Backend for Tmux {
 
     fn create(
         &self,
+        runner: &Runner,
         name: &str,
         dir: &Path,
         windows: &[Window],
         prompt: Option<&str>,
     ) -> Result<()> {
+        let tmux = |args: &[&str]| runner.run(Command::new("tmux").args(args));
         let dir = dir.to_str().context("workspace path is not valid UTF-8")?;
         let session = format!("{}:", target(name));
         let mut panes: Vec<(String, &Pane)> = Vec::new();
@@ -70,17 +72,17 @@ impl Backend for Tmux {
         Ok(())
     }
 
-    fn switch(&self, name: &str) -> Result<()> {
+    fn switch(&self, runner: &Runner, name: &str) -> Result<()> {
         if inside() {
-            tmux(&["switch-client", "-t", &target(name)])?;
+            runner.run(Command::new("tmux").args(["switch-client", "-t", &target(name)]))?;
             Ok(())
         } else {
             attach(name)
         }
     }
 
-    fn kill(&self, name: &str) -> Result<()> {
-        tmux(&["kill-session", "-t", &target(name)])?;
+    fn kill(&self, runner: &Runner, name: &str) -> Result<()> {
+        runner.run(Command::new("tmux").args(["kill-session", "-t", &target(name)]))?;
         Ok(())
     }
 
@@ -150,10 +152,6 @@ fn current_id() -> Option<String> {
     let variable = env::var("TMUX").ok()?;
     let (_, id) = variable.rsplit_once(',')?;
     Some(format!("${id}"))
-}
-
-fn tmux(args: &[&str]) -> Result<String> {
-    run_captured(Command::new("tmux").args(args))
 }
 
 /// Only returns if tmux fails, so detaching drops you back in the shell.

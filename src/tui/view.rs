@@ -1,14 +1,15 @@
 use super::{
-    Group, Input, Model, Panel, Row,
+    Entry, Group, Input, Model, Panel, Row, Scroll,
     command_tree::HelpGroup,
     picker::{Match, Picker},
 };
+use ansi_to_tui::IntoText;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, List, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListState, Paragraph, Wrap},
 };
 use std::{iter, path::Path};
 use terminal_colorsaurus::{Color as PaletteColor, ColorPalette};
@@ -17,53 +18,144 @@ const FUZZY_HIGHLIGHT_COLOR: Color = Color::LightYellow;
 const BORDER_COLOR: Color = Color::DarkGray;
 const HELP_COLUMN_GAP: usize = 4;
 
-pub fn view(model: &mut Model, frame: &mut Frame) {
-    let paragraph = model.panel.as_ref().and_then(panel_text).map(|text| {
-        Paragraph::new(text)
-            .block(panel_block())
-            .wrap(Wrap { trim: false })
-    });
-    let (picker_rows, input_lines) = match &model.panel {
-        Some(Panel::Input(input)) => (
-            picker_rows(input, frame.area().height),
-            input_lines(input, frame.area().width),
-        ),
-        _ => (0, Vec::new()),
-    };
-    // A blank line below the panel's content and top border
-    let panel_height = match (&model.panel, &paragraph) {
-        // The text field, plus the candidates and a divider when there are any
-        (Some(Panel::Input(_)), _) => {
-            2 + input_lines.len() as u16 + picker_rows + u16::from(picker_rows > 0)
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// The list stays visible while the action worker borrows the projects
+pub(super) struct Screen {
+    header: Line<'static>,
+    list: List<'static>,
+    selection_color: Color,
+}
+
+impl Screen {
+    pub fn new(model: &Model) -> Self {
+        Self {
+            header: header(model),
+            list: List::new(lines(model))
+                .highlight_style(Style::new().bold().bg(model.selection_color)),
+            selection_color: model.selection_color,
         }
-        (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
-        _ => 0,
-    };
-    let [header_area, _, list_area, panel_area] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Fill(1),
-        Constraint::Length(panel_height),
-    ])
-    .areas(frame.area());
-    frame.render_widget(header(model), header_area);
-    let list =
-        List::new(lines(model)).highlight_style(Style::new().bold().bg(model.selection_color));
-    model.list_area = list_area;
-    frame.render_stateful_widget(list, list_area, &mut model.cursor);
-    if let Some(paragraph) = paragraph {
-        frame.render_widget(paragraph, panel_area);
     }
-    if let Some(Panel::Input(input)) = &model.panel {
-        render_input(
-            input,
-            picker_rows,
-            input_lines,
-            model.selection_color,
-            frame,
-            panel_area,
+
+    fn layout(&self, frame: &mut Frame, cursor: &mut ListState, panel_height: u16) -> (Rect, Rect) {
+        let [header, _, list, panel] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(panel_height),
+        ])
+        .areas(frame.area());
+        frame.render_widget(&self.header, header);
+        frame.render_stateful_widget(&self.list, list, cursor);
+        (list, panel)
+    }
+
+    pub fn draw_commands(
+        &self,
+        frame: &mut Frame,
+        cursor: &mut ListState,
+        entries: &[Entry],
+        scroll: &mut Scroll,
+    ) -> Rect {
+        let area = frame.area();
+        let paragraph = command_paragraph(entries, frame.count());
+        let rows = paragraph.line_count(area.width).min(u16::MAX as usize) as u16;
+        let height = rows.saturating_add(2).min(area.height.saturating_sub(4));
+        let (list, panel) = self.layout(frame, cursor, height);
+        scroll.height = panel.height.saturating_sub(2);
+        let bottom = rows.saturating_sub(scroll.height);
+        scroll.back = scroll.back.min(bottom);
+        frame.render_widget(
+            paragraph
+                .block(panel_block())
+                .scroll((bottom - scroll.back, 0)),
+            panel,
         );
+        list
     }
+
+    pub fn draw(
+        &self,
+        frame: &mut Frame,
+        cursor: &mut ListState,
+        panel: Option<&mut Panel>,
+    ) -> Rect {
+        if let Some(Panel::Commands { entries, scroll }) = panel {
+            return self.draw_commands(frame, cursor, entries, scroll);
+        }
+        let panel = panel.as_deref();
+        let paragraph = panel.and_then(panel_text).map(|text| {
+            Paragraph::new(text)
+                .block(panel_block())
+                .wrap(Wrap { trim: false })
+        });
+        let (picker_rows, input_lines) = match panel {
+            Some(Panel::Input(input)) => (
+                picker_rows(input, frame.area().height),
+                input_lines(input, frame.area().width),
+            ),
+            _ => (0, Vec::new()),
+        };
+        // A blank line below the panel's content and top border
+        let panel_height = match (panel, &paragraph) {
+            // The text field, plus the candidates and a divider when there are any
+            (Some(Panel::Input(_)), _) => {
+                2 + input_lines.len() as u16 + picker_rows + u16::from(picker_rows > 0)
+            }
+            (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
+            _ => 0,
+        };
+        let (list_area, panel_area) = self.layout(frame, cursor, panel_height);
+        if let Some(paragraph) = paragraph {
+            frame.render_widget(paragraph, panel_area);
+        }
+        if let Some(Panel::Input(input)) = panel {
+            render_input(
+                input,
+                picker_rows,
+                input_lines,
+                self.selection_color,
+                frame,
+                panel_area,
+            );
+        }
+        list_area
+    }
+}
+
+fn command_paragraph(entries: &[Entry], frame: usize) -> Paragraph<'_> {
+    let mut text = Text::default();
+    for entry in entries {
+        if !text.lines.is_empty() {
+            text.push_line("");
+        }
+        let failed = entry.success == Some(false);
+        let prompt = if failed {
+            " ❯ ".red()
+        } else {
+            " ❯ ".yellow()
+        };
+        text.push_line(Line::from(vec![prompt, entry.command.as_str().into()]));
+        let output = entry.output.trim_end_matches(['\r', '\n']);
+        if !output.is_empty() {
+            let output = if output.contains('\x1b') {
+                entry.output.to_text().unwrap_or_else(|_| Text::raw(output))
+            } else {
+                Text::raw(output)
+            };
+            for mut line in output.lines {
+                line.spans.insert(0, Span::raw(" "));
+                text.push_line(if failed { line.red() } else { line });
+            }
+        }
+        if entry.success.is_none() {
+            text.push_line(Line::from(vec![
+                " ".into(),
+                SPINNER[frame % SPINNER.len()].blue(),
+            ]));
+        }
+    }
+    Paragraph::new(text).wrap(Wrap { trim: false })
 }
 
 fn panel_block() -> Block<'static> {
@@ -72,13 +164,12 @@ fn panel_block() -> Block<'static> {
         .border_style(BORDER_COLOR)
 }
 
-/// The text of every panel except an input, which `render_input` draws.
+/// Help and error panels use the same wrapped paragraph
 fn panel_text(panel: &Panel) -> Option<Text<'static>> {
     match panel {
         Panel::Help(groups) => Some(help_text(groups)),
-        Panel::Output(text) => Some(indented(text).into()),
         Panel::Error(text) => Some(Text::from(indented(text)).red()),
-        Panel::Input(_) => None,
+        Panel::Input(_) | Panel::Commands { .. } => None,
     }
 }
 
@@ -354,6 +445,49 @@ mod tests {
     use super::*;
     use ratatui::style::Modifier;
     use ratatui_textarea::CursorMove;
+
+    #[test]
+    fn wrapped_output_follows_the_latest_text_and_pages_back_to_earlier_commands() {
+        let screen = Screen {
+            header: Line::default(),
+            list: List::default(),
+            selection_color: Color::Reset,
+        };
+        let entries = [
+            Entry {
+                command: "jj workspace update-stale".into(),
+                output: "Nothing to do".into(),
+                success: Some(true),
+            },
+            Entry {
+                command: "jj workspace add".into(),
+                output: format!("{}latest", "progress ".repeat(30)),
+                success: None,
+            },
+        ];
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(28, 13)).unwrap();
+        let mut render = |scroll: &mut Scroll| -> String {
+            let frame = terminal
+                .draw(|frame| {
+                    screen.draw_commands(frame, &mut ListState::default(), &entries, scroll);
+                })
+                .unwrap();
+            frame
+                .buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect()
+        };
+        let mut scroll = Scroll::default();
+        let visible = render(&mut scroll);
+        assert!(visible.contains("latest"));
+        assert!(visible.contains(SPINNER[0]));
+        scroll.page(true);
+        scroll.page(true);
+        assert!(render(&mut scroll).contains("❯ jj workspace update-stale"));
+    }
 
     fn render(prompt: &str, text: &str, cursor: Option<usize>, width: u16) -> Vec<String> {
         let mut input = Input::new(prompt.to_owned(), text, |_, _| Ok(None));

@@ -1,4 +1,4 @@
-use crate::{error::UserError, jj};
+use crate::{command::Runner, error::UserError, jj};
 use anyhow::{Context, Result, bail};
 use rand::seq::IndexedRandom;
 use std::{
@@ -73,6 +73,7 @@ impl Projects {
     /// `repo_root` is a configured repo root's directory name.
     pub fn clone_project(
         &mut self,
+        runner: &Runner,
         repo_root: &str,
         url: &str,
         name: Option<&str>,
@@ -96,7 +97,7 @@ impl Projects {
             )));
         }
         let path = repo_root.join(&name);
-        jj::clone(url, &path.join(DEFAULT_WORKSPACE))
+        jj::clone(runner, url, &path.join(DEFAULT_WORKSPACE))
             .map_err(|err| UserError(format!("Failed to clone '{url}'.\n{err}")))?;
         self.projects.push(Project {
             path,
@@ -222,7 +223,12 @@ impl Project {
         }
     }
 
-    pub fn new_workspace(&mut self, name: &str, revision: Option<&str>) -> Result<()> {
+    pub fn new_workspace(
+        &mut self,
+        runner: &Runner,
+        name: &str,
+        revision: Option<&str>,
+    ) -> Result<()> {
         self.ensure_repo()?;
         if Path::new(name).file_name() != Some(name.as_ref()) {
             bail!(UserError(format!(
@@ -236,6 +242,7 @@ impl Project {
             )));
         }
         jj::add_workspace(
+            runner,
             &self.default_workspace_path(),
             name,
             &self.path.join(name),
@@ -250,12 +257,12 @@ impl Project {
         jj::revision_targets(&self.default_workspace_path())
     }
 
-    pub fn fetch(&self) -> Result<()> {
+    pub fn fetch(&self, runner: &Runner) -> Result<()> {
         self.ensure_repo()?;
-        jj::fetch(&self.default_workspace_path())
+        jj::fetch(runner, &self.default_workspace_path())
     }
 
-    pub fn delete_workspace(&mut self, name: &str) -> Result<()> {
+    pub fn delete_workspace(&mut self, runner: &Runner, name: &str) -> Result<()> {
         self.ensure_repo()?;
         if name == DEFAULT_WORKSPACE {
             bail!(UserError(
@@ -263,7 +270,7 @@ impl Project {
             ));
         }
         let dir = self.workspace_path(name)?;
-        jj::forget_workspace(&self.default_workspace_path(), name)?;
+        jj::forget_workspace(runner, &self.default_workspace_path(), name)?;
         fs::remove_dir_all(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
         self.workspaces.retain(|workspace| workspace != name);
         Ok(())
@@ -419,19 +426,24 @@ mod tests {
         let project = projects.get_mut("demo").unwrap();
         let dir = project.path().join("brave-otter");
 
-        project.new_workspace("brave-otter", None).unwrap();
+        let runner = Runner::default();
+        project.new_workspace(&runner, "brave-otter", None).unwrap();
 
         assert_eq!(project.workspaces(), ["default", "brave-otter"]);
         assert!(jj::is_workspace(&dir));
         assert!(dir.join(".git").is_file(), "not colocated");
         assert_eq!(jj_workspaces(), "brave-otter\ndefault\n");
 
-        project.delete_workspace("brave-otter").unwrap();
+        project.delete_workspace(&runner, "brave-otter").unwrap();
 
         assert_eq!(project.workspaces(), ["default"]);
         assert!(!dir.exists());
         assert_eq!(jj_workspaces(), "default\n");
-        assert!(project.delete_workspace(DEFAULT_WORKSPACE).is_err());
+        assert!(
+            project
+                .delete_workspace(&runner, DEFAULT_WORKSPACE)
+                .is_err()
+        );
     }
 
     #[test]
@@ -494,7 +506,7 @@ mod tests {
         assert!(targets.contains(&target_commit), "{targets:?}");
 
         project
-            .new_workspace("from-target", Some("feature/topic"))
+            .new_workspace(&Runner::default(), "from-target", Some("feature/topic"))
             .unwrap();
 
         let parent_commit = run_jj(
@@ -525,7 +537,10 @@ mod tests {
         let root_name = root.path().file_name().unwrap().to_str().unwrap();
         let mut projects = Projects::discover(&[root.path().to_path_buf()], &[]).unwrap();
 
-        let project = projects.clone_project(root_name, url, None).unwrap();
+        let runner = Runner::default();
+        let project = projects
+            .clone_project(&runner, root_name, url, None)
+            .unwrap();
 
         assert_eq!(project.name(), "hashi");
         let default = project.default_workspace_path();
@@ -533,13 +548,21 @@ mod tests {
         assert!(default.join(".git").is_dir(), "not colocated");
         let rediscovered = Projects::discover(&[root.path().to_path_buf()], &[]).unwrap();
         assert_eq!(rediscovered.get("hashi").unwrap().path(), project.path());
-        assert!(projects.clone_project(root_name, url, None).is_err());
         assert!(
             projects
-                .clone_project(root_name, url, Some("../x"))
+                .clone_project(&runner, root_name, url, None)
                 .is_err()
         );
-        assert!(projects.clone_project("nope", url, Some("x")).is_err());
+        assert!(
+            projects
+                .clone_project(&runner, root_name, url, Some("../x"))
+                .is_err()
+        );
+        assert!(
+            projects
+                .clone_project(&runner, "nope", url, Some("x"))
+                .is_err()
+        );
     }
 
     #[test]
@@ -563,8 +586,9 @@ mod tests {
         assert!(init.status.success(), "{init:?}");
         let root_name = root.path().file_name().unwrap().to_str().unwrap();
         let mut projects = Projects::discover(&[root.path().to_path_buf()], &[]).unwrap();
+        let runner = Runner::default();
         projects
-            .clone_project(root_name, repo.to_str().unwrap(), None)
+            .clone_project(&runner, root_name, repo.to_str().unwrap(), None)
             .unwrap();
 
         run_jj(&repo, &["describe", "-m", "upstream commit"]);
@@ -578,7 +602,7 @@ mod tests {
                 .contains(&"fetched-branch@origin".to_owned())
         );
 
-        project.fetch().unwrap();
+        project.fetch(&runner).unwrap();
 
         assert!(
             project

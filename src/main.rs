@@ -103,32 +103,38 @@ fn main() -> Result<()> {
 
 fn run_cli(mut sesh: Sesh, command: CliCommand) -> Result<()> {
     sesh.load()?;
+    let runner = command::Runner::default();
     match command {
         CliCommand::Ls => print_json(&sesh.list()?)?,
         CliCommand::New { project, workspace } => {
-            print_json(&sesh.new_workspace(&project, workspace.as_deref(), None)?)?;
+            print_json(&sesh.new_workspace(&runner, &project, workspace.as_deref(), None)?)?;
         }
         CliCommand::Open { project, workspace } => {
-            sesh.open(&project, workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE))?;
+            sesh.open(
+                &runner,
+                &project,
+                workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE),
+            )?;
         }
         CliCommand::Start {
             project,
             workspace,
             prompt,
         } => print_json(&sesh.start(
+            &runner,
             &project,
             workspace.as_deref().unwrap_or(DEFAULT_WORKSPACE),
             prompt.as_deref(),
         )?)?,
         CliCommand::Delete { project, workspace } => {
-            sesh.delete_workspace(&project, &workspace)?;
+            sesh.delete_workspace(&runner, &project, &workspace)?;
         }
         CliCommand::Clone {
             url,
             repo_root,
             name,
         } => {
-            print_json(&sesh.clone(&repo_root, &url, name.as_deref())?)?;
+            print_json(&sesh.clone(&runner, &repo_root, &url, name.as_deref())?)?;
         }
     }
     Ok(())

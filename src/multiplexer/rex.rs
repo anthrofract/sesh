@@ -1,6 +1,6 @@
 use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command, focus};
 use crate::{
-    command::run_captured,
+    command::{Runner, query},
     config::{Pane, Window},
 };
 use anyhow::{Context, Result};
@@ -45,11 +45,13 @@ impl Backend for Rex {
 
     fn create(
         &self,
+        runner: &Runner,
         name: &str,
         dir: &Path,
         windows: &[Window],
         prompt: Option<&str>,
     ) -> Result<()> {
+        let rex = |args: &[&str]| runner.run(Command::new("rex").args(args));
         let dir = dir.to_str().context("workspace path is not valid UTF-8")?;
         let initial_windows = windows
             .iter()
@@ -61,10 +63,8 @@ impl Backend for Rex {
                 json!({ "layout": columns(blocks) })
             })
             .collect::<Vec<_>>();
-        let created: Created = api(
-            "session.create",
-            &json!({ "label": name, "initial_windows": initial_windows }),
-        )?;
+        let args = json!({ "label": name, "initial_windows": initial_windows }).to_string();
+        let created: Created = parse(&rex(&["api", "call", "session.create", &args])?)?;
         let panes: Vec<(String, &Pane)> = created
             .initial_windows
             .into_iter()
@@ -98,7 +98,7 @@ impl Backend for Rex {
         Ok(())
     }
 
-    fn switch(&self, name: &str) -> Result<()> {
+    fn switch(&self, runner: &Runner, name: &str) -> Result<()> {
         let session_id = session_ids(name)?
             .into_iter()
             .next()
@@ -107,10 +107,10 @@ impl Backend for Rex {
             .block
             .owner
             .context("no Rex app shows the terminal sesh runs in")?;
-        select_session(&client, &session_id)
+        select_session(runner, &client, &session_id)
     }
 
-    fn kill(&self, name: &str) -> Result<()> {
+    fn kill(&self, runner: &Runner, name: &str) -> Result<()> {
         let mut ids = session_ids(name)?;
         if ids.is_empty() {
             return Ok(());
@@ -120,12 +120,12 @@ impl Backend for Rex {
             // Kill our own session last because it terminates the rex command
             ids[index..].rotate_left(1);
             if let Some(client) = current.block.owner
-                && let Err(err) = select_previous_session(&client, &current.session_id)
+                && let Err(err) = select_previous_session(runner, &client, &current.session_id)
             {
                 eprintln!("could not switch Rex sessions before closing: {err:#}");
             }
         }
-        run_captured(Command::new("rex").arg("kill").args(ids))?;
+        runner.run(Command::new("rex").arg("kill").args(ids))?;
         Ok(())
     }
 
@@ -144,7 +144,7 @@ impl Backend for Rex {
                 format!("dir_pane={}", pane + 1),
             ]);
         }
-        let output = run_captured(&mut command)?;
+        let output = query(&mut command)?;
         let sessions: HashMap<String, Listed> = parse(&output)?;
         Ok(sessions
             .into_values()
@@ -182,29 +182,31 @@ fn columns(mut blocks: impl ExactSizeIterator<Item = Value>) -> Value {
 
 fn current_block() -> Result<Inspected> {
     let block = env::var("REX_BLOCK").context("REX_BLOCK is not set")?;
-    parse(&rex(&["block", "inspect", &block, "--json"])?)
+    parse(&query(
+        Command::new("rex").args(["block", "inspect", &block, "--json"]),
+    )?)
 }
 
-fn select_session(client: &str, session_id: &str) -> Result<()> {
+fn select_session(runner: &Runner, client: &str, session_id: &str) -> Result<()> {
     let session_id = format!("session_id={session_id}");
-    rex(&["-C", client, "do", "session.select", &session_id])?;
+    runner.run(Command::new("rex").args(["-C", client, "do", "session.select", &session_id]))?;
     Ok(())
 }
 
-fn select_previous_session(client: &str, current: &str) -> Result<()> {
-    let previous: OptionalSessionId = api(
+fn select_previous_session(runner: &Runner, client: &str, current: &str) -> Result<()> {
+    let previous: OptionalSessionId = query_api(
         "focus_history.reverse",
         &json!({ "not_session_id": current }),
     )?;
     if let Some(id) = previous.session_id {
-        select_session(client, &id)?;
+        select_session(runner, client, &id)?;
     }
     Ok(())
 }
 
 /// Labels needn't be unique, so there can be several.
 fn session_ids(name: &str) -> Result<Vec<String>> {
-    let list: SessionList = api("session.list", &json!({}))?;
+    let list: SessionList = query_api("session.list", &json!({}))?;
     Ok(list
         .sessions
         .unwrap_or_default()
@@ -214,12 +216,13 @@ fn session_ids(name: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn api<T: DeserializeOwned>(method: &str, args: &Value) -> Result<T> {
-    parse(&rex(&["api", "call", method, &args.to_string()])?)
-}
-
-fn rex(args: &[&str]) -> Result<String> {
-    run_captured(Command::new("rex").args(args))
+fn query_api<T: DeserializeOwned>(method: &str, args: &Value) -> Result<T> {
+    parse(&query(Command::new("rex").args([
+        "api",
+        "call",
+        method,
+        &args.to_string(),
+    ]))?)
 }
 
 fn parse<T: DeserializeOwned>(text: &str) -> Result<T> {

@@ -1,9 +1,8 @@
-use crate::command::run_captured;
+use crate::command::{Runner, query};
 use anyhow::Result;
 use std::{fs, path::Path, process::Command, time::SystemTime};
 
-const LOCAL_TRUNK: &str =
-    r#"coalesce(bookmarks(exact:"main"), bookmarks(exact:"master"), bookmarks(exact:"trunk"), trunk())"#;
+const LOCAL_TRUNK: &str = r#"coalesce(bookmarks(exact:"main"), bookmarks(exact:"master"), bookmarks(exact:"trunk"), trunk())"#;
 const TARGET_REVSET: &str =
     "present(@) | ancestors(immutable_heads().., 32) | bookmarks() | remote_bookmarks() | root()";
 
@@ -12,10 +11,16 @@ pub fn is_workspace(dir: &Path) -> bool {
 }
 
 /// `repo` is any workspace of the repo.
-pub fn add_workspace(repo: &Path, name: &str, dir: &Path, revision: Option<&str>) -> Result<()> {
+pub fn add_workspace(
+    runner: &Runner,
+    repo: &Path,
+    name: &str,
+    dir: &Path,
+    revision: Option<&str>,
+) -> Result<()> {
     // `workspace add` fails if the working copy of `repo` is stale
-    run_captured(jj(repo).args(["workspace", "update-stale"]))?;
-    run_captured(
+    runner.run(jj(repo).args(["workspace", "update-stale"]))?;
+    runner.run(
         jj(repo)
             .args([
                 "workspace",
@@ -31,14 +36,14 @@ pub fn add_workspace(repo: &Path, name: &str, dir: &Path, revision: Option<&str>
     Ok(())
 }
 
-pub fn forget_workspace(repo: &Path, name: &str) -> Result<()> {
-    run_captured(jj(repo).args(["--ignore-working-copy", "workspace", "forget", name]))?;
+pub fn forget_workspace(runner: &Runner, repo: &Path, name: &str) -> Result<()> {
+    runner.run(jj(repo).args(["--ignore-working-copy", "workspace", "forget", name]))?;
     Ok(())
 }
 
-pub fn clone(url: &str, dir: &Path) -> Result<()> {
+pub fn clone(runner: &Runner, url: &str, dir: &Path) -> Result<()> {
     // `--` keeps a URL starting with `-` from being read as a flag
-    run_captured(
+    runner.run(
         Command::new("jj")
             .args(["git", "clone", "--colocate", "--", url])
             .arg(dir),
@@ -46,8 +51,8 @@ pub fn clone(url: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn fetch(repo: &Path) -> Result<()> {
-    run_captured(jj(repo).args(["--ignore-working-copy", "git", "fetch"]))?;
+pub fn fetch(runner: &Runner, repo: &Path) -> Result<()> {
+    runner.run(jj(repo).args(["--ignore-working-copy", "git", "fetch"]))?;
     Ok(())
 }
 
@@ -60,7 +65,7 @@ pub fn revision_targets(repo: &Path) -> Result<Vec<String>> {
         r#" ++ tags.map(|t| t.name()).join("\n") ++ "\n""#,
         r#" ++ working_copies.map(|w| w).join("\n") ++ "\n""#,
     );
-    let output = run_captured(jj(repo).args([
+    let output = query(jj(repo).args([
         "--ignore-working-copy",
         "--color=never",
         "log",

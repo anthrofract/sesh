@@ -4,32 +4,66 @@ mod rex;
 mod tmux;
 
 use crate::{
+    command::Runner,
     config::{Pane, Window},
     error::UserError,
     project::{Project, Projects},
 };
 use anyhow::{Context, Result, bail};
 use rex::Rex;
-use std::{collections::HashMap, path::Path};
+use serde_json::Value;
+use std::{borrow::Cow, collections::HashMap, path::Path};
 use tmux::Tmux;
 
 const PROMPT_VARIABLE: &str = "SESH_PROMPT";
 
-trait Backend {
+/// tmux passes the prompt as a single assignment; Rex embeds it in a window layout.
+pub(crate) fn display_arg(arg: &str) -> Cow<'_, str> {
+    if arg.starts_with("SESH_PROMPT=") {
+        return Cow::Borrowed("SESH_PROMPT=<redacted>");
+    }
+    if arg.starts_with('{') && arg.contains(r#""SESH_PROMPT""#) {
+        let Ok(mut layout) = serde_json::from_str::<Value>(arg) else {
+            return Cow::Borrowed("<redacted>");
+        };
+        redact_prompts(&mut layout);
+        return Cow::Owned(layout.to_string());
+    }
+    Cow::Borrowed(arg)
+}
+
+fn redact_prompts(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if key == PROMPT_VARIABLE {
+                    *value = "<redacted>".into();
+                } else {
+                    redact_prompts(value);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(redact_prompts),
+        _ => {}
+    }
+}
+
+trait Backend: Send {
     fn exists(&self, name: &str) -> Result<bool>;
 
     /// Starts the session in the background, typing each pane's command into its shell
     fn create(
         &self,
+        runner: &Runner,
         name: &str,
         dir: &Path,
         windows: &[Window],
         prompt: Option<&str>,
     ) -> Result<()>;
 
-    fn switch(&self, name: &str) -> Result<()>;
+    fn switch(&self, runner: &Runner, name: &str) -> Result<()>;
 
-    fn kill(&self, name: &str) -> Result<()>;
+    fn kill(&self, runner: &Runner, name: &str) -> Result<()>;
 
     /// `agents` are the agent pane positions whose titles to read
     fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>>;
@@ -80,18 +114,25 @@ impl Multiplexer {
     }
 
     /// Creates the session if it isn't running, then switches to it.
-    pub fn open(&self, project: &Project, workspace: &str, windows: &[Window]) -> Result<()> {
+    pub fn open(
+        &self,
+        runner: &Runner,
+        project: &Project,
+        workspace: &str,
+        windows: &[Window],
+    ) -> Result<()> {
         let name = name(project, workspace);
         if !self.0.exists(&name)? {
-            self.0
-                .create(&name, &project.workspace_path(workspace)?, windows, None)?;
+            let dir = project.workspace_path(workspace)?;
+            self.0.create(runner, &name, &dir, windows, None)?;
         }
-        self.0.switch(&name)
+        self.0.switch(runner, &name)
     }
 
     /// Creates the session in the background, giving the agent `prompt`.
     pub fn start(
         &self,
+        runner: &Runner,
         project: &Project,
         workspace: &str,
         windows: &[Window],
@@ -102,21 +143,21 @@ impl Multiplexer {
             let id = project.workspace_id(workspace);
             bail!(UserError(format!("Session '{id}' is already running.")));
         }
-        self.0
-            .create(&name, &project.workspace_path(workspace)?, windows, prompt)
+        let dir = project.workspace_path(workspace)?;
+        self.0.create(runner, &name, &dir, windows, prompt)
     }
 
-    pub fn close(&self, project: &Project, workspace: &str) -> Result<bool> {
+    pub fn close(&self, runner: &Runner, project: &Project, workspace: &str) -> Result<bool> {
         let name = name(project, workspace);
         let running = self.0.exists(&name)?;
         if running {
-            self.0.kill(&name)?;
+            self.0.kill(runner, &name)?;
         }
         Ok(running)
     }
 
     /// Closes the session sesh runs in last, so the others still close.
-    pub fn close_all(&self, project: &Project) -> Result<usize> {
+    pub fn close_all(&self, runner: &Runner, project: &Project) -> Result<()> {
         let current = self
             .0
             .list(AgentPositions::default())?
@@ -127,12 +168,10 @@ impl Multiplexer {
             .workspaces()
             .iter()
             .partition(|workspace| current.as_deref() == Some(name(project, workspace).as_str()));
-        let closed = others
-            .into_iter()
-            .chain(current)
-            .map(|workspace| self.close(project, workspace))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(closed.into_iter().filter(|closed| *closed).count())
+        for workspace in others.into_iter().chain(current) {
+            self.close(runner, project, workspace)?;
+        }
+        Ok(())
     }
 
     pub fn sessions(
@@ -239,4 +278,36 @@ fn name(project: &Project, workspace: &str) -> String {
     project
         .workspace_id(workspace)
         .replace(['.', ':', '$'], "_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hides_the_entire_tmux_assignment_but_not_shell_references() {
+        assert_eq!(
+            display_arg("SESH_PROMPT=first\n\"second\" = third"),
+            "SESH_PROMPT=<redacted>"
+        );
+        let command = r#"agent "$SESH_PROMPT""#;
+        assert_eq!(display_arg(command), command);
+    }
+
+    #[test]
+    fn hides_escaped_prompts_in_nested_rex_layouts() {
+        let args = serde_json::json!({
+            "initial_windows": [
+                {"layout": {"split": {"after": {"block": {"options": {
+                    "env": {"SESH_PROMPT": "first\n\"},\\second", "OTHER": "visible"}
+                }}}}}}
+            ],
+            "label": "project/default"
+        });
+        let displayed = display_arg(&args.to_string()).into_owned();
+        let mut expected = args;
+        expected["initial_windows"][0]["layout"]["split"]["after"]["block"]["options"]["env"]["SESH_PROMPT"] =
+            "<redacted>".into();
+        assert_eq!(serde_json::from_str::<Value>(&displayed).unwrap(), expected);
+    }
 }

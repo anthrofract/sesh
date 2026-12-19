@@ -1,9 +1,11 @@
 mod command_tree;
+mod feedback;
 mod picker;
 mod terminal;
 mod view;
 
 use crate::{
+    command::Entry,
     error::UserError,
     multiplexer::Session,
     project::{DEFAULT_WORKSPACE, Project, repo_name},
@@ -11,6 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use command_tree::{CommandTree, HelpGroup, Lookup};
+use feedback::Scroll;
 use picker::{Candidate, Picker};
 use ratatui::{
     crossterm::event::{
@@ -29,11 +32,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use terminal::Terminal;
-use terminal_colorsaurus::ColorPalette;
-use view::{selection_color, view};
+use view::{Screen, selection_color};
 
 struct Model {
     sesh: Sesh,
+    terminal: Terminal,
     running: HashMap<String, Session>,
     last_operations: HashMap<String, SystemTime>,
     rows: Vec<Row>,
@@ -43,7 +46,6 @@ struct Model {
     home: PathBuf,
     cursor: ListState,
     list_area: Rect,
-    select_after_load: Option<Row>,
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
     panel: Option<Panel>,
@@ -54,7 +56,7 @@ struct Model {
 
 enum Panel {
     Help(Vec<HelpGroup>),
-    Output(String),
+    Commands { entries: Vec<Entry>, scroll: Scroll },
     Error(String),
     Input(Box<Input>),
 }
@@ -125,9 +127,12 @@ enum Row {
 }
 
 impl Model {
-    fn new(sesh: Sesh, color_palette: Option<ColorPalette>) -> Result<Self> {
+    fn new(sesh: Sesh) -> Result<Self> {
+        let terminal = Terminal::new()?;
+        let color_palette = terminal.query_color_palette();
         let mut model = Self {
             sesh,
+            terminal,
             running: HashMap::new(),
             last_operations: HashMap::new(),
             rows: Vec::new(),
@@ -137,7 +142,6 @@ impl Model {
             home: env::home_dir().context("could not determine the home directory")?,
             cursor: ListState::default(),
             list_area: Rect::ZERO,
-            select_after_load: None,
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
             panel: None,
@@ -145,16 +149,13 @@ impl Model {
             last_refresh: Instant::now(),
             quit: false,
         };
-        model.load()?;
+        model.load(None)?;
         Ok(model)
     }
 
-    fn load(&mut self) -> Result<()> {
+    fn load(&mut self, select: Option<Row>) -> Result<()> {
         self.sesh.load()?;
-        let selected = self
-            .select_after_load
-            .take()
-            .or_else(|| self.selected().cloned());
+        let selected = select.or_else(|| self.selected().cloned());
         let sessions = self.sesh.sessions()?;
         self.running = sessions.running;
         self.session = sessions.current;
@@ -333,11 +334,11 @@ impl Model {
         }
     }
 
-    /// Shows `message`, then reloads, selecting `select` if given.
-    fn done(&mut self, message: String, select: Option<Row>) -> Option<Message> {
-        self.panel = Some(Panel::Output(message));
-        self.select_after_load = select;
-        Some(Message::Refresh)
+    fn draw(&mut self) -> Result<()> {
+        let screen = Screen::new(self);
+        self.terminal.draw(|frame| {
+            self.list_area = screen.draw(frame, &mut self.cursor, self.panel.as_mut());
+        })
     }
 }
 
@@ -365,8 +366,7 @@ enum Message {
 }
 
 pub fn run(sesh: Sesh, keys: Option<&str>, refresh_interval: Option<Duration>) -> Result<()> {
-    let mut terminal = Terminal::new()?;
-    let mut model = Model::new(sesh, terminal.query_color_palette())?;
+    let mut model = Model::new(sesh)?;
     // Run in the home dir, so deleting a workspace can't remove the cwd
     env::set_current_dir(&model.home).context("could not change to the home directory")?;
     for key in keys.into_iter().flat_map(str::chars) {
@@ -374,7 +374,7 @@ pub fn run(sesh: Sesh, keys: Option<&str>, refresh_interval: Option<Duration>) -
         handle(&mut model, next)?;
     }
     while !model.quit {
-        terminal.draw(|frame| view(&mut model, frame))?;
+        model.draw()?;
         let next = next_message(&mut model, refresh_interval)?;
         handle(&mut model, next)?;
     }
@@ -417,6 +417,14 @@ fn handle(model: &mut Model, mut next: Option<Message>) -> Result<()> {
     while let Some(message) = next {
         next = match update(model, message) {
             Ok(next) => next,
+            // Keep the failed command and its diagnostic instead of repeating it as an error
+            Err(_)
+                if !matches!(message, Message::Refresh)
+                    && matches!(&model.panel, Some(Panel::Commands { entries, .. })
+                    if entries.last().is_some_and(|entry| entry.success == Some(false))) =>
+            {
+                None
+            }
             Err(err) => {
                 model.panel = Some(Panel::Error(err.downcast::<UserError>()?.0));
                 None
@@ -426,11 +434,12 @@ fn handle(model: &mut Model, mut next: Option<Message>) -> Result<()> {
     Ok(())
 }
 
-const NAVIGATION_HELP: [(&str, &str); 8] = [
+const NAVIGATION_HELP: [(&str, &str); 9] = [
     ("?", "Show help"),
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
     ("Tab", "Toggle fold"),
+    ("PgUp/PgDn", "Scroll command output"),
     ("Bksp", "Refresh"),
     ("/", "Find workspace"),
     ("q", "Quit"),
@@ -465,6 +474,12 @@ fn message(model: &mut Model, key: KeyEvent) -> Option<Message> {
 /// close the panel.
 fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
     match key {
+        KeyCode::PageUp | KeyCode::PageDown => {
+            if let Some(Panel::Commands { scroll, .. }) = &mut model.panel {
+                scroll.page(key == KeyCode::PageUp);
+            }
+            None
+        }
         KeyCode::Char('q') => Some(Message::Quit),
         KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
@@ -518,7 +533,7 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             model.panel = None;
         }
         Message::Find { open, active } => find(model, open, active),
-        Message::Refresh => model.load()?,
+        Message::Refresh => model.load(None)?,
         Message::Open => return open(model),
         Message::New { named, on_target } => {
             let project = model.selected_project()?;
@@ -530,7 +545,11 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             }
         }
         Message::Clone { named } => ask_clone_url(model, named),
-        Message::Fetch => return fetch(model),
+        Message::Fetch => {
+            let project = model.selected_project()?;
+            model.act(|sesh, runner| sesh.fetch(runner, &project))?;
+            model.load(None)?;
+        }
         Message::Start => {
             let (project, workspace) = model.selected_workspace()?;
             return start_session(model, project, workspace, None);
@@ -650,32 +669,24 @@ fn find(model: &mut Model, open: bool, active: bool) {
 
 /// Opens the selected workspace's session and quits. Does nothing on a project.
 fn open(model: &mut Model) -> Result<Option<Message>> {
-    match model.selected() {
-        Some(Row::Workspace { project, workspace }) => {
-            model.sesh.open(project, workspace)?;
-            Ok(Some(Message::Quit))
-        }
-        Some(Row::Project(_)) => Ok(None),
-        _ => bail!(invalid_selection()),
+    if matches!(model.selected(), Some(Row::Project(_))) {
+        return Ok(None);
     }
+    let (project, workspace) = model.selected_workspace()?;
+    model.act(|sesh, runner| sesh.open(runner, &project, &workspace))?;
+    Ok(Some(Message::Quit))
 }
 
 /// Deletes the selected workspace, or asks to confirm deleting the selected project.
 fn delete(model: &mut Model) -> Result<Option<Message>> {
     match model.selected().cloned() {
         Some(Row::Workspace { project, workspace }) => {
-            let id = model.project(&project).workspace_id(&workspace);
-            let killed = model.sesh.delete_workspace(&project, &workspace)?;
-            let message = if killed {
-                format!("Deleted workspace and session '{id}'.")
-            } else {
-                format!("Deleted workspace '{id}'.")
-            };
-            let default = Row::Workspace {
+            model.act(|sesh, runner| sesh.delete_workspace(runner, &project, &workspace))?;
+            model.load(Some(Row::Workspace {
                 project,
                 workspace: DEFAULT_WORKSPACE.to_owned(),
-            };
-            Ok(model.done(message, Some(default)))
+            }))?;
+            Ok(None)
         }
         Some(Row::Project(project)) => {
             model.project(&project).ensure_repo()?;
@@ -684,13 +695,14 @@ fn delete(model: &mut Model) -> Result<Option<Message>> {
                 if !confirmed(&answer) {
                     return Ok(None);
                 }
-                model.sesh.delete_project(&project)?;
                 let select = model
                     .rows
                     .iter()
                     .find(|row| matches!(row, Row::Project(name) if *name != project))
                     .cloned();
-                Ok(model.done(format!("Deleted project '{project}'."), select))
+                model.act(|sesh, runner| sesh.delete_project(runner, &project))?;
+                model.load(select)?;
+                Ok(None)
             }));
             Ok(None)
         }
@@ -702,11 +714,11 @@ fn delete(model: &mut Model) -> Result<Option<Message>> {
 fn delete_session(model: &mut Model) -> Result<Option<Message>> {
     match model.selected().cloned() {
         Some(Row::Workspace { project, workspace }) => {
-            let id = model.project(&project).workspace_id(&workspace);
-            if !model.sesh.delete_session(&project, &workspace)? {
+            if !model.act(|sesh, runner| sesh.delete_session(runner, &project, &workspace))? {
+                let id = model.project(&project).workspace_id(&workspace);
                 bail!(UserError(format!("No session for '{id}'.")));
             }
-            Ok(model.done(format!("Deleted session '{id}'."), None))
+            Ok(Some(Message::Refresh))
         }
         Some(Row::Project(project)) => {
             let p = model.project(&project);
@@ -724,10 +736,8 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
                 if !confirmed(&answer) {
                     return Ok(None);
                 }
-                let count = model.sesh.delete_sessions(&project)?;
-                let sessions = if count == 1 { "session" } else { "sessions" };
-                let message = format!("Deleted {count} {sessions} in '{project}'.");
-                Ok(model.done(message, None))
+                model.act(|sesh, runner| sesh.delete_sessions(runner, &project))?;
+                Ok(Some(Message::Refresh))
             }));
             Ok(None)
         }
@@ -789,9 +799,9 @@ fn start_session(
     workspace: String,
     prompt: Option<&str>,
 ) -> Result<Option<Message>> {
-    let info = model.sesh.start(&project, &workspace, prompt)?;
-    let message = format!("Started session '{}'.", info.id);
-    Ok(model.done(message, Some(Row::Workspace { project, workspace })))
+    model.act(|sesh, runner| sesh.start(runner, &project, &workspace, prompt))?;
+    model.load(Some(Row::Workspace { project, workspace }))?;
+    Ok(None)
 }
 
 fn ask_new_name(model: &mut Model, project: String, on_target: bool) {
@@ -830,13 +840,13 @@ fn new_workspace(
     name: Option<&str>,
     revision: Option<&str>,
 ) -> Result<Option<Message>> {
-    let workspace = model.sesh.new_workspace(&project, name, revision)?;
-    let message = format!("Created workspace '{}'.", workspace.id);
-    let select = Row::Workspace {
+    let workspace =
+        model.act(|sesh, runner| sesh.new_workspace(runner, &project, name, revision))?;
+    model.load(Some(Row::Workspace {
         project,
         workspace: workspace.name,
-    };
-    Ok(model.done(message, Some(select)))
+    }))?;
+    Ok(None)
 }
 
 fn clone_project(
@@ -845,13 +855,7 @@ fn clone_project(
     url: &str,
     name: Option<&str>,
 ) -> Result<Option<Message>> {
-    let project = model.sesh.clone(repo_root, url, name)?;
-    let message = format!("Cloned project '{}'.", project.name);
-    Ok(model.done(message, Some(Row::Project(project.name))))
-}
-
-fn fetch(model: &mut Model) -> Result<Option<Message>> {
-    let project = model.selected_project()?;
-    model.sesh.fetch(&project)?;
-    Ok(model.done(format!("Fetched project '{project}'."), None))
+    let project = model.act(|sesh, runner| sesh.clone(runner, repo_root, url, name))?;
+    model.load(Some(Row::Project(project.name)))?;
+    Ok(None)
 }

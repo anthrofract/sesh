@@ -1,6 +1,7 @@
 //! The projects, workspaces and sessions that the CLI and TUI act on.
 
 use crate::{
+    command::Runner,
     config::{Config, Pane, Window},
     error::UserError,
     multiplexer::{Multiplexer, Session, Sessions},
@@ -104,6 +105,7 @@ impl Sesh {
 
     pub fn new_workspace(
         &mut self,
+        runner: &Runner,
         project: &str,
         workspace: Option<&str>,
         revision: Option<&str>,
@@ -111,7 +113,7 @@ impl Sesh {
         let project = self.projects.get_mut(project)?;
         project.ensure_repo()?;
         let workspace = workspace.map_or_else(|| project.unused_workspace_name(), str::to_owned);
-        project.new_workspace(&workspace, revision)?;
+        project.new_workspace(runner, &workspace, revision)?;
         WorkspaceInfo::new(project, &workspace, false)
     }
 
@@ -119,18 +121,19 @@ impl Sesh {
         self.projects.get(project)?.revision_targets()
     }
 
-    pub fn fetch(&self, project: &str) -> Result<()> {
-        self.projects.get(project)?.fetch()
+    pub fn fetch(&self, runner: &Runner, project: &str) -> Result<()> {
+        self.projects.get(project)?.fetch(runner)
     }
 
-    pub fn open(&self, project: &str, workspace: &str) -> Result<()> {
+    pub fn open(&self, runner: &Runner, project: &str, workspace: &str) -> Result<()> {
         let project = self.projects.get(project)?;
         self.multiplexer
-            .open(project, workspace, self.windows(project))
+            .open(runner, project, workspace, self.windows(project))
     }
 
     pub fn start(
         &self,
+        runner: &Runner,
         project: &str,
         workspace: &str,
         prompt: Option<&str>,
@@ -142,36 +145,48 @@ impl Sesh {
             bail!(UserError("No agent pane is configured.".to_owned()));
         }
         self.multiplexer
-            .start(project, workspace, windows, prompt)?;
+            .start(runner, project, workspace, windows, prompt)?;
         WorkspaceInfo::new(project, workspace, true)
     }
 
     /// Kills the session last, so deleting the workspace sesh runs in still completes.
-    pub fn delete_workspace(&mut self, project: &str, workspace: &str) -> Result<bool> {
+    pub fn delete_workspace(
+        &mut self,
+        runner: &Runner,
+        project: &str,
+        workspace: &str,
+    ) -> Result<()> {
         let project = self.projects.get_mut(project)?;
-        project.delete_workspace(workspace)?;
-        self.multiplexer.close(project, workspace)
-    }
-
-    pub fn delete_project(&mut self, project: &str) -> Result<()> {
-        let project = self.projects.delete_project(project)?;
-        self.multiplexer.close_all(&project)?;
+        project.delete_workspace(runner, workspace)?;
+        self.multiplexer.close(runner, project, workspace)?;
         Ok(())
     }
 
-    pub fn delete_session(&self, project: &str, workspace: &str) -> Result<bool> {
+    pub fn delete_project(&mut self, runner: &Runner, project: &str) -> Result<()> {
+        let project = self.projects.delete_project(project)?;
+        self.multiplexer.close_all(runner, &project)
+    }
+
+    pub fn delete_session(&self, runner: &Runner, project: &str, workspace: &str) -> Result<bool> {
         self.multiplexer
-            .close(self.projects.get(project)?, workspace)
+            .close(runner, self.projects.get(project)?, workspace)
     }
 
-    pub fn delete_sessions(&self, project: &str) -> Result<usize> {
-        self.multiplexer.close_all(self.projects.get(project)?)
+    pub fn delete_sessions(&self, runner: &Runner, project: &str) -> Result<()> {
+        self.multiplexer
+            .close_all(runner, self.projects.get(project)?)
     }
 
-    pub fn clone(&mut self, repo_root: &str, url: &str, name: Option<&str>) -> Result<ProjectInfo> {
+    pub fn clone(
+        &mut self,
+        runner: &Runner,
+        repo_root: &str,
+        url: &str,
+        name: Option<&str>,
+    ) -> Result<ProjectInfo> {
         // A freshly cloned project has no sessions yet
         ProjectInfo::new(
-            self.projects.clone_project(repo_root, url, name)?,
+            self.projects.clone_project(runner, repo_root, url, name)?,
             &HashMap::new(),
         )
     }
