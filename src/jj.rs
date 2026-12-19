@@ -1,4 +1,8 @@
-use crate::command::{Runner, query};
+use crate::{
+    command::{Runner, query},
+    error::UserError,
+};
+use ansi_to_tui::IntoText;
 use anyhow::Result;
 use std::{fs, path::Path, process::Command, time::SystemTime};
 
@@ -16,15 +20,29 @@ pub fn add_workspace(
     dir: &Path,
     revision: Option<&str>,
 ) -> Result<()> {
-    // `workspace add` fails if the working copy of `repo` is stale
-    runner.run(jj(runner, Some(repo)).args(["workspace", "update-stale"]))?;
     let mut command = jj(runner, Some(repo));
     command.args(["workspace", "add"]);
     if let Some(revision) = revision {
         command.args(["-r", revision]);
     }
-    runner.run(command.arg(dir))?;
+    if let Err(err) = runner.run(command.arg(dir)) {
+        if !is_stale_workspace(&err) {
+            return Err(err);
+        }
+        runner.run(jj(runner, Some(repo)).args(["workspace", "update-stale"]))?;
+        runner.run(&mut command)?;
+    }
     Ok(())
+}
+
+fn is_stale_workspace(err: &anyhow::Error) -> bool {
+    let Some(UserError(stderr)) = err.downcast_ref() else {
+        return false;
+    };
+    stderr.to_text().is_ok_and(|text| {
+        text.to_string()
+            .contains("Run `jj workspace update-stale` to ")
+    })
 }
 
 pub fn forget_workspace(runner: &Runner, repo: &Path, name: &str) -> Result<()> {
@@ -95,4 +113,47 @@ fn jj(runner: &Runner, repo: Option<&Path>) -> Command {
         command.arg("-R").arg(repo);
     }
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    #[test]
+    fn adds_a_workspace_from_a_stale_parent() -> Result<()> {
+        let root = TempDir::new()?;
+        let parent = root.path().join("parent");
+        let child = root.path().join("child");
+        let destination = root.path().join("destination");
+        query(Command::new("jj").args(["git", "init"]).arg(&parent))?;
+        let add = |repo: &Path, dir: &Path| {
+            Runner::with_progress(
+                |runner| add_workspace(runner, repo, dir, Some("@")),
+                Duration::from_millis(80),
+                |_| Ok(()),
+            )
+        };
+
+        let (commands, result) = add(&parent, &child);
+        result?;
+        assert_eq!(commands.len(), 1);
+
+        // Rewriting the parent rebases the child's commit without updating its files
+        fs::write(parent.join("file"), "from parent")?;
+        query(
+            Command::new("jj")
+                .arg("-R")
+                .arg(&parent)
+                .args(["util", "snapshot"]),
+        )?;
+        let (commands, result) = add(&child, &destination);
+        result?;
+        assert_eq!(commands.len(), 3);
+        assert!(commands[1].command.ends_with("workspace update-stale"));
+        assert_eq!(commands[0].command, commands[2].command);
+        assert_eq!(fs::read_to_string(destination.join("file"))?, "from parent");
+        Ok(())
+    }
 }
