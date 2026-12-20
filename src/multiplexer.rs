@@ -12,6 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use rex::Rex;
+use serde::Deserialize;
 use serde_json::Value;
 use std::{borrow::Cow, collections::HashMap, path::Path};
 use tern::Tern;
@@ -67,31 +68,44 @@ trait Backend: Send {
 
     fn kill(&self, runner: &Runner, name: &str) -> Result<()>;
 
-    /// `agents` are the agent pane positions whose titles to read
-    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>>;
+    /// List all sessions, including panes only in the requested windows
+    fn list(&self, windows: &[usize]) -> Result<Vec<RawSession>>;
 }
 
+#[derive(Deserialize)]
 struct RawSession {
     name: String,
     /// Whether sesh runs in it
     current: bool,
-    repo_title: Option<String>,
-    dir_title: Option<String>,
+    #[serde(default)]
+    panes: Vec<RawPane>,
     /// Unix time the session was last attached, or 0 if it never was
+    #[serde(default)]
     last_attached: u64,
 }
 
-#[derive(Clone, Copy, Default)]
-struct AgentPositions {
-    repo: Option<PanePosition>,
-    dir: Option<PanePosition>,
+#[derive(Deserialize)]
+struct RawPane {
+    window: usize,
+    process: String,
+    title: String,
 }
 
-/// A pane's window, and its place in that window, both counted from 0
-#[derive(Clone, Copy, PartialEq)]
-struct PanePosition {
+#[derive(Clone, Copy)]
+struct Agent<'a> {
     window: usize,
-    pane: usize,
+    process: &'a str,
+}
+
+impl Agent<'_> {
+    fn title(self, panes: Vec<RawPane>) -> Option<String> {
+        panes
+            .into_iter()
+            .find(|pane| {
+                pane.window == self.window && pane.process == self.process && !pane.title.is_empty()
+            })
+            .map(|pane| pane.title)
+    }
 }
 
 pub struct Multiplexer(Box<dyn Backend>);
@@ -164,7 +178,7 @@ impl Multiplexer {
     pub fn close_all(&self, runner: &Runner, project: &Project) -> Result<()> {
         let current = self
             .0
-            .list(AgentPositions::default())?
+            .list(&[])?
             .into_iter()
             .find(|session| session.current)
             .map(|session| session.name);
@@ -184,29 +198,28 @@ impl Multiplexer {
         repo_windows: &[Window],
         dir_windows: &[Window],
     ) -> Result<Sessions> {
-        let agents = AgentPositions {
-            repo: agent_position(repo_windows),
-            dir: agent_position(dir_windows),
-        };
+        let repo = configured_agent(repo_windows);
+        let dir = configured_agent(dir_windows);
+        let mut windows: Vec<_> = [repo, dir]
+            .into_iter()
+            .flatten()
+            .map(|a| a.window)
+            .collect();
+        windows.dedup();
         let mut current = String::new();
         let mut sessions = HashMap::new();
-        for raw in self.0.list(agents)? {
+        for raw in self.0.list(&windows)? {
             if raw.current {
                 current = workspace_id(projects, &raw.name);
             }
-            sessions.insert(raw.name, (raw.repo_title, raw.dir_title, raw.last_attached));
+            sessions.insert(raw.name, (raw.panes, raw.last_attached));
         }
         let mut running = HashMap::new();
         for project in projects.list() {
+            let agent = if project.is_repo() { repo } else { dir };
             for workspace in project.workspaces() {
-                if let Some((repo_title, dir_title, last_attached)) =
-                    sessions.remove(&name(project, workspace))
-                {
-                    let title = if project.is_repo() {
-                        repo_title
-                    } else {
-                        dir_title
-                    };
+                if let Some((panes, last_attached)) = sessions.remove(&name(project, workspace)) {
+                    let title = agent.and_then(|agent| agent.title(panes));
                     running.insert(
                         project.workspace_id(workspace),
                         Session {
@@ -240,15 +253,18 @@ fn focus<'a>(panes: &'a [(String, &Pane)]) -> Result<&'a str> {
         .context("the layout has no panes")
 }
 
-/// Where the agent pane is in the configured layout
-fn agent_position(windows: &[Window]) -> Option<PanePosition> {
-    windows.iter().enumerate().find_map(|(index, window)| {
-        let pane = window.panes.iter().position(Pane::is_agent)?;
-        Some(PanePosition {
-            window: index,
-            pane,
-        })
-    })
+fn configured_agent(windows: &[Window]) -> Option<Agent<'_>> {
+    for (window, layout) in windows.iter().enumerate() {
+        for pane in &layout.panes {
+            if let Pane::Agent { agent } = pane {
+                return Some(Agent {
+                    window,
+                    process: &agent.process,
+                });
+            }
+        }
+    }
+    None
 }
 
 pub struct Sessions {
@@ -287,6 +303,28 @@ fn name(project: &Project, workspace: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selects_the_first_titled_agent_in_the_configured_window() {
+        let agent = Agent {
+            window: 1,
+            process: "omp",
+        };
+        let pane = |window, process: &str, title: &str| RawPane {
+            window,
+            process: process.into(),
+            title: title.into(),
+        };
+        let panes = vec![
+            pane(0, "omp", "other window"),
+            pane(1, "nu", "directory"),
+            pane(1, "omp", ""),
+            pane(1, "omp", "first"),
+            pane(1, "omp", "second"),
+        ];
+        assert_eq!(agent.title(panes).as_deref(), Some("first"));
+        assert_eq!(agent.title(vec![pane(1, "omp-helper", "stale")]), None);
+    }
 
     #[test]
     fn hides_the_entire_tmux_assignment_but_not_shell_references() {

@@ -1,4 +1,4 @@
-use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command, focus};
+use super::{Backend, PROMPT_VARIABLE, RawPane, RawSession, command, focus};
 use crate::{
     command::{Runner, output},
     config::{Pane, Window},
@@ -88,54 +88,46 @@ impl Backend for Tmux {
 
     /// Asks tmux once, since the TUI does this on every refresh. Without a tmux server,
     /// `list-panes` fails and prints nothing, so there are no sessions.
-    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>> {
-        let format =
-            "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{window_id}\t#{pane_title}";
+    fn list(&self, windows: &[usize]) -> Result<Vec<RawSession>> {
+        let format = "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{window_id}\t#{pane_current_command}\t#{pane_title}";
         let output = output(Command::new("tmux").args(["list-panes", "-a", "-F", format]))?;
         let output = String::from_utf8_lossy(&output.stdout);
         let current = current_id();
         let mut sessions = HashMap::<&str, RawSession>::new();
-        // Panes come in order, so counting them gives each one's window and place in it
+        // Count windows in layout order, independent of tmux's base index and gaps
         let mut previous = None;
-        let mut position = PanePosition { window: 0, pane: 0 };
+        let mut index = 0;
         for line in output.lines() {
-            let mut fields = line.splitn(5, '\t');
-            let (Some(id), Some(name), Some(last_attached), Some(window), Some(title)) = (
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-                fields.next(),
-            ) else {
+            let mut fields = line.splitn(6, '\t');
+            let [
+                Some(id),
+                Some(name),
+                Some(last_attached),
+                Some(window),
+                Some(process),
+                Some(title),
+            ] = std::array::from_fn(|_| fields.next())
+            else {
                 continue;
             };
-            position = match previous {
-                Some((session, last_window)) if session == id && last_window == window => {
-                    PanePosition {
-                        pane: position.pane + 1,
-                        ..position
-                    }
-                }
-                Some((session, _)) if session == id => PanePosition {
-                    window: position.window + 1,
-                    pane: 0,
-                },
-                _ => PanePosition { window: 0, pane: 0 },
+            index = match previous {
+                Some((session, last)) if session == id => index + usize::from(last != window),
+                _ => 0,
             };
             previous = Some((id, window));
             let session = sessions.entry(name).or_insert_with(|| RawSession {
                 name: name.to_owned(),
                 current: false,
-                repo_title: None,
-                dir_title: None,
+                panes: Vec::new(),
                 last_attached: last_attached.parse().unwrap_or(0),
             });
             session.current |= current.as_deref() == Some(id);
-            if agents.repo == Some(position) {
-                session.repo_title = Some(title.to_owned());
-            }
-            if agents.dir == Some(position) {
-                session.dir_title = Some(title.to_owned());
+            if windows.contains(&index) {
+                session.panes.push(RawPane {
+                    window: index,
+                    process: process.to_owned(),
+                    title: title.to_owned(),
+                });
             }
         }
         Ok(sessions.into_values().collect())

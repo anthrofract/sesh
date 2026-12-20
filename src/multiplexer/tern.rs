@@ -1,4 +1,4 @@
-use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command};
+use super::{Backend, PROMPT_VARIABLE, RawPane, RawSession, command};
 use crate::{
     command::{Runner, query},
     config::{Pane, Window},
@@ -89,11 +89,11 @@ impl Backend for Tern {
         Ok(())
     }
 
-    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>> {
-        Ok(sessions()?
+    fn list(&self, windows: &[usize]) -> Result<Vec<RawSession>> {
+        sessions()?
             .into_iter()
-            .map(|session| session.raw(self.pane, agents))
-            .collect())
+            .map(|session| session.raw(self.pane, windows))
+            .collect()
     }
 }
 
@@ -110,6 +110,28 @@ fn parse<T: DeserializeOwned>(text: &str) -> Result<T> {
 fn sessions() -> Result<Vec<Session>> {
     let list: SessionList = parse(&query(Command::new("tern").args(["ls", "--json"]))?)?;
     Ok(list.sessions)
+}
+
+// `ls` and `inspect` only report the program used to launch the block.
+fn process(id: u64) -> Result<ProcessInfo> {
+    match query(Command::new("tern").args(["process", &id.to_string(), "--json"])) {
+        Ok(text) => parse(&text),
+        // The block may have closed since `ls`.
+        Err(_) if !sessions()?.iter().any(|session| session.contains(id)) => {
+            Ok(ProcessInfo { foreground: None })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[derive(Deserialize)]
+struct ProcessInfo {
+    foreground: Option<Process>,
+}
+
+#[derive(Deserialize)]
+struct Process {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -131,10 +153,6 @@ struct Session {
 }
 
 impl Session {
-    fn block(&self, position: PanePosition) -> Option<&Block> {
-        self.tabs.get(position.window)?.blocks.get(position.pane)
-    }
-
     fn contains(&self, pane: u64) -> bool {
         self.tabs
             .iter()
@@ -142,15 +160,30 @@ impl Session {
             .any(|block| block.id == pane)
     }
 
-    fn raw(self, pane: u64, agents: AgentPositions) -> RawSession {
-        let title = |position| self.block(position)?.title.clone();
-        RawSession {
-            current: self.contains(pane),
-            repo_title: agents.repo.and_then(title),
-            dir_title: agents.dir.and_then(title),
+    fn raw(self, current: u64, windows: &[usize]) -> Result<RawSession> {
+        let mut raw = RawSession {
+            current: self.contains(current),
             name: self.name,
+            panes: Vec::new(),
             last_attached: 0,
+        };
+        for (window, tab) in self.tabs.into_iter().enumerate() {
+            if !windows.contains(&window) {
+                continue;
+            }
+            for block in tab.blocks {
+                if let Some(title) = block.title.filter(|title| !title.is_empty())
+                    && let Some(foreground) = process(block.id)?.foreground
+                {
+                    raw.panes.push(RawPane {
+                        window,
+                        process: foreground.name,
+                        title,
+                    });
+                }
+            }
         }
+        Ok(raw)
     }
 }
 
@@ -170,27 +203,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_a_background_pane_and_reads_titles_by_layout_position() {
+    fn recognizes_a_background_pane_outside_the_agent_window() {
         let session: Session = parse(
-            r#"{
-            "id": 1, "name": "app/default", "shown": false,
-            "tabs": [
-                {"blocks": [{"id": 3, "title": "editor"}]},
-                {"blocks": [
-                    {"id": 4294967297, "title": "shell", "focused": true},
-                    {"id": 4294967299, "title": "agent", "focused": false}
-                ]}
-            ]
-        }"#,
+            r#"{"id":1,"name":"app/default","tabs":[
+                {"blocks":[{"id":3}]},
+                {"blocks":[{"id":4294967299,"focused":false}]}
+            ]}"#,
         )
         .unwrap();
-        let agents = AgentPositions {
-            repo: Some(PanePosition { window: 1, pane: 1 }),
-            dir: Some(PanePosition { window: 0, pane: 1 }),
-        };
-        let raw = session.raw(4294967299, agents);
-        assert!(raw.current);
-        assert_eq!(raw.repo_title.as_deref(), Some("agent"));
-        assert_eq!(raw.dir_title, None);
+        assert!(session.raw(4294967299, &[0]).unwrap().current);
     }
 }

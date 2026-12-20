@@ -63,6 +63,8 @@ impl Pane {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentPane {
+    /// Foreground process name identifying the agent, even in a different pane
+    pub process: String,
     pub command: String,
     /// Replaces `command` when starting with a prompt, which is in `$SESH_PROMPT`.
     pub prompt_command: String,
@@ -110,12 +112,18 @@ fn validate_windows(name: &str, windows: &[Window]) -> Result<()> {
     if windows.iter().any(|window| window.panes.is_empty()) {
         bail!("every window in {name} needs at least one pane");
     }
-    let agents = windows
-        .iter()
-        .flat_map(|window| &window.panes)
-        .filter(|pane| pane.is_agent());
-    if agents.count() > 1 {
-        bail!("at most one pane in {name} can be the agent");
+    let mut has_agent = false;
+    for pane in windows.iter().flat_map(|window| &window.panes) {
+        let Pane::Agent { agent } = pane else {
+            continue;
+        };
+        if has_agent {
+            bail!("at most one pane in {name} can be the agent");
+        }
+        if agent.process.trim().is_empty() {
+            bail!("agent process in {name} must not be empty");
+        }
+        has_agent = true;
     }
     Ok(())
 }
@@ -186,7 +194,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_layouts() {
-        let agent = r#"{ agent = { command = "omp", prompt_command = "omp" } }"#;
+        let agent = r#"{ agent = { process = "omp", command = "omp", prompt_command = "omp" } }"#;
         let invalid = [
             "repo_windows = []".to_owned(),
             "dir_windows = []".to_owned(),
@@ -194,8 +202,9 @@ mod tests {
             "dir_windows = [{ panes = [] }]".to_owned(),
             format!("repo_windows = [{{ panes = [{agent}, {agent}] }}]"),
             format!("dir_windows = [{{ panes = [{agent}, {agent}] }}]"),
-            r#"repo_windows = [{ panes = [{ agent = { prompt_command = "omp" } }] }]"#.to_owned(),
-            r#"repo_windows = [{ panes = [{ command = "nvim", agent = { command = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
+            r#"repo_windows = [{ panes = [{ agent = { process = " ", command = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
+            r#"repo_windows = [{ panes = [{ agent = { process = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
+            r#"repo_windows = [{ panes = [{ command = "nvim", agent = { process = "omp", command = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
             r#"repo_windows = [{ panes = [{ comand = "nvim" }] }]"#.to_owned(),
         ];
         for text in invalid {

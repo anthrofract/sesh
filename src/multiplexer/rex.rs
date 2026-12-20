@@ -1,4 +1,4 @@
-use super::{AgentPositions, Backend, PROMPT_VARIABLE, PanePosition, RawSession, command, focus};
+use super::{Backend, PROMPT_VARIABLE, RawSession, command, focus};
 use crate::{
     command::{Runner, query},
     config::{Pane, Window},
@@ -129,33 +129,16 @@ impl Backend for Rex {
         Ok(())
     }
 
-    fn list(&self, agents: AgentPositions) -> Result<Vec<RawSession>> {
+    fn list(&self, windows: &[usize]) -> Result<Vec<RawSession>> {
         let mut command = Command::new("rex");
         command.args(["do", "-e", LIST_SCRIPT, "--json"]);
-        if let Some(PanePosition { window, pane }) = agents.repo {
-            command.args([
-                format!("repo_window={}", window + 1),
-                format!("repo_pane={}", pane + 1),
-            ]);
+        if !windows.is_empty() {
+            command
+                .arg("--args")
+                .arg(json!({ "windows": windows }).to_string());
         }
-        if let Some(PanePosition { window, pane }) = agents.dir {
-            command.args([
-                format!("dir_window={}", window + 1),
-                format!("dir_pane={}", pane + 1),
-            ]);
-        }
-        let output = query(&mut command)?;
-        let sessions: HashMap<String, Listed> = parse(&output)?;
-        Ok(sessions
-            .into_values()
-            .map(|listed| RawSession {
-                name: listed.label,
-                current: listed.current,
-                repo_title: listed.repo_title,
-                dir_title: listed.dir_title,
-                last_attached: 0,
-            })
-            .collect())
+        let sessions: HashMap<String, RawSession> = parse(&query(&mut command)?)?;
+        Ok(sessions.into_values().collect())
     }
 }
 
@@ -265,12 +248,4 @@ struct OptionalSessionId {
 #[derive(Deserialize)]
 struct InspectedBlock {
     owner: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Listed {
-    label: String,
-    current: bool,
-    repo_title: Option<String>,
-    dir_title: Option<String>,
 }
