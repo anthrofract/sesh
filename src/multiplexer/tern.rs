@@ -107,9 +107,17 @@ fn parse<T: DeserializeOwned>(text: &str) -> Result<T> {
     serde_json::from_str(text).context("tern printed unexpected JSON")
 }
 
+fn parse_sessions(text: &str) -> Result<Vec<Session>> {
+    let list: SessionList = parse(text)?;
+    Ok(list
+        .sessions
+        .into_iter()
+        .filter(|session| !session.tabs.is_empty())
+        .collect())
+}
+
 fn sessions() -> Result<Vec<Session>> {
-    let list: SessionList = parse(&query(Command::new("tern").args(["ls", "--json"]))?)?;
-    Ok(list.sessions)
+    parse_sessions(&query(Command::new("tern").args(["ls", "--json"]))?)
 }
 
 // `ls` and `inspect` only report the program used to launch the block.
@@ -212,5 +220,18 @@ mod tests {
         )
         .unwrap();
         assert!(session.raw(4294967299, &[0]).unwrap().current);
+    }
+
+    #[test]
+    fn ignores_empty_sessions() {
+        let sessions = parse_sessions(
+            r#"{"sessions":[
+                {"id":1,"name":"configs/default","tabs":[]},
+                {"id":2,"name":"configs/default","tabs":[{"blocks":[{"id":3}]}]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, 2);
     }
 }
