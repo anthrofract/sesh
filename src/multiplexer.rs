@@ -1,6 +1,7 @@
 //! The multiplexer that runs each workspace's session.
 
 mod rex;
+mod tern;
 mod tmux;
 
 use crate::{
@@ -13,11 +14,12 @@ use anyhow::{Context, Result, bail};
 use rex::Rex;
 use serde_json::Value;
 use std::{borrow::Cow, collections::HashMap, path::Path};
+use tern::Tern;
 use tmux::Tmux;
 
 const PROMPT_VARIABLE: &str = "SESH_PROMPT";
 
-/// tmux passes the prompt as a single assignment; Rex embeds it in a window layout.
+/// tmux and Tern pass the prompt as a single assignment; Rex embeds it in a window layout.
 pub(crate) fn display_arg(arg: &str) -> Cow<'_, str> {
     if arg.starts_with("SESH_PROMPT=") {
         return Cow::Borrowed("SESH_PROMPT=<redacted>");
@@ -104,7 +106,9 @@ impl Default for Multiplexer {
 impl Multiplexer {
     /// Detects the multiplexer sesh runs in
     pub fn detect(shell: Option<String>) -> Option<Self> {
-        if rex::inside() {
+        if let Some(pane) = tern::current_pane() {
+            Some(Self(Box::new(Tern { pane, shell })))
+        } else if rex::inside() {
             Some(Self(Box::new(Rex::new(shell))))
         } else if tmux::inside() {
             Some(Self(Box::new(Tmux)))

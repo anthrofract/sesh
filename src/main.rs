@@ -93,7 +93,7 @@ fn main() -> Result<()> {
     match cli.command {
         Command::Tui { keys } => {
             if !inside_multiplexer {
-                bail!("sesh tui must be run inside tmux or rex");
+                bail!("sesh tui must be run inside Tern, rex, or tmux");
             }
             tui::run(sesh, keys.as_deref(), refresh_interval)
         }

@@ -17,7 +17,7 @@ pub struct Config {
     pub repo_windows: Vec<Window>,
     /// The layout of new non-repo dir sessions. Defaults to `repo_windows`.
     dir_windows: Option<Vec<Window>>,
-    /// The shell rex starts in each pane. Defaults to the login shell.
+    /// The shell to start in each Tern or rex pane.
     pub shell: Option<String>,
     /// How often the TUI refreshes automatically, parsed from `refresh_ms`. `0` disables it.
     #[serde(rename = "refresh_ms", deserialize_with = "deserialize_refresh_ms")]
@@ -39,7 +39,7 @@ impl Default for Config {
     }
 }
 
-/// Its panes are equal-width columns, left to right.
+/// Its panes are columns, left to right.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Window {
