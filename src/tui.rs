@@ -5,7 +5,7 @@ mod terminal;
 mod view;
 
 use crate::{
-    command::Entry,
+    command::{Entry, Runner},
     error::UserError,
     multiplexer::Session,
     project::{DEFAULT_WORKSPACE, Project, repo_name},
@@ -673,7 +673,7 @@ fn open(model: &mut Model) -> Result<Option<Message>> {
         return Ok(None);
     }
     let (project, workspace) = model.selected_workspace()?;
-    model.act(|sesh, runner| sesh.open(runner, &project, &workspace))?;
+    model.sesh.open(&Runner::default(), &project, &workspace)?;
     Ok(Some(Message::Quit))
 }
 
