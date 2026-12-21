@@ -249,7 +249,7 @@ impl Sesh {
                 .tasks
                 .unused_id(|id| self.session_conflict(id).is_some()),
         };
-        let mut task = self.tasks.new_task(&id)?;
+        let mut task = self.tasks.new_task(runner, &id)?;
         for repo in checkouts {
             task = match self.tasks.checkout(runner, &id, repo, revision) {
                 Ok(task) => task,

@@ -4,6 +4,7 @@ use rand::seq::IndexedRandom;
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
+    process::Command,
 };
 
 #[derive(Debug, Default)]
@@ -103,7 +104,7 @@ impl Tasks {
         }
     }
 
-    pub fn new_task(&mut self, id: &str) -> Result<&Task> {
+    pub fn new_task(&mut self, runner: &Runner, id: &str) -> Result<&Task> {
         if Path::new(id).file_name() != Some(id.as_ref())
             || id.starts_with('-')
             || id.contains(['.', ':', '$'])
@@ -119,12 +120,7 @@ impl Tasks {
         fs::create_dir_all(&self.tasks_dir)?;
         self.tasks_dir = self.tasks_dir.canonicalize()?;
         let path = self.tasks_dir.join(id);
-        if let Err(err) = fs::create_dir(&path) {
-            if err.kind() == io::ErrorKind::AlreadyExists {
-                bail!(UserError(format!("'{}' already exists.", path.display())));
-            }
-            return Err(err).with_context(|| format!("failed to create {}", path.display()));
-        }
+        runner.run(Command::new("mkdir").arg(&path))?;
         self.tasks.insert(
             index,
             Task {
@@ -235,7 +231,6 @@ fn dir_name(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use crate::{command::query, repo::Repos};
-    use std::process::Command;
     use tempfile::TempDir;
 
     #[test]
@@ -269,6 +264,7 @@ mod tests {
     fn creates_empty_tasks_in_order_and_rejects_invalid_or_taken_ids() -> Result<()> {
         let root = TempDir::new()?;
         let dir = root.path().join("subdir/tasks");
+        let runner = Runner::default();
         let mut tasks = Tasks::discover(&dir)?;
         for id in [
             "",
@@ -284,24 +280,37 @@ mod tests {
             "fix:1",
             "fix$1",
         ] {
-            assert!(tasks.new_task(id).unwrap_err().is::<UserError>(), "{id}");
+            assert!(
+                tasks.new_task(&runner, id).unwrap_err().is::<UserError>(),
+                "{id}"
+            );
         }
-        let task = tasks.new_task("fix")?;
+        let task = tasks.new_task(&runner, "fix")?;
         assert_eq!(task.path(), dir.canonicalize()?.join("fix"));
         assert!(task.path().is_dir());
         assert!(task.repos().is_empty());
         assert_eq!(tasks.task_for_dir(&dir.join("fix")), Some("fix"));
-        assert!(tasks.new_task("fix").unwrap_err().is::<UserError>());
+        assert!(
+            tasks
+                .new_task(&runner, "fix")
+                .unwrap_err()
+                .is::<UserError>()
+        );
         fs::write(dir.join("notes"), "contents")?;
-        assert!(tasks.new_task("notes").unwrap_err().is::<UserError>());
-        tasks.new_task("docs")?;
+        assert!(
+            tasks
+                .new_task(&runner, "notes")
+                .unwrap_err()
+                .is::<UserError>()
+        );
+        tasks.new_task(&runner, "docs")?;
         let ids: Vec<_> = tasks.list().iter().map(Task::id).collect();
         assert_eq!(ids, ["docs", "fix"]);
         let id = tasks.unused_id(|_| false);
         let (first, second) = id.split_once('-').unwrap();
         let words = bip39::Language::English.word_list();
         assert!(words.contains(&first) && words.contains(&second));
-        tasks.new_task(&id)?;
+        tasks.new_task(&runner, &id)?;
         Ok(())
     }
 
@@ -341,7 +350,7 @@ mod tests {
         let runner = Runner::default();
         let dir = root.path().join("tasks");
         let mut tasks = Tasks::discover(&dir)?;
-        tasks.new_task("fix")?;
+        tasks.new_task(&runner, "fix")?;
         let sui = repos.get("sui")?;
         let hashi = repos.get("hashi")?;
         fs::write(sui.path().join("local"), "not in trunk")?;
@@ -382,10 +391,11 @@ mod tests {
         let root = TempDir::new()?;
         let repos = init_repos(root.path())?;
         let mut tasks = Tasks::discover(&root.path().join("tasks"))?;
-        let path = tasks.new_task("fix")?.path().join("hashi");
+        let runner = Runner::default();
+        let path = tasks.new_task(&runner, "fix")?.path().join("hashi");
         fs::create_dir(&path)?;
         let err = tasks
-            .checkout(&Runner::default(), "fix", repos.get("hashi")?, None)
+            .checkout(&runner, "fix", repos.get("hashi")?, None)
             .unwrap_err();
         assert!(err.is::<UserError>());
         assert!(tasks.get("fix")?.repos().is_empty());
@@ -399,7 +409,7 @@ mod tests {
         let repos = init_repos(root.path())?;
         let runner = Runner::default();
         let mut tasks = Tasks::discover(&root.path().join("tasks"))?;
-        tasks.new_task("fix")?;
+        tasks.new_task(&runner, "fix")?;
         let hashi = repos.get("hashi")?;
         let sui = repos.get("sui")?;
         tasks.checkout(&runner, "fix", hashi, None)?;
@@ -423,7 +433,7 @@ mod tests {
         let runner = Runner::default();
         let dir = root.path().join("tasks");
         let mut tasks = Tasks::discover(&dir)?;
-        let task = tasks.new_task("fix")?;
+        let task = tasks.new_task(&runner, "fix")?;
         fs::write(task.path().join("notes"), "notes")?;
         for repo in repos.list() {
             tasks.checkout(&runner, "fix", repo, None)?;
