@@ -109,25 +109,22 @@ impl Agent<'_> {
 
 pub struct Multiplexer(Box<dyn Backend>);
 
-/// tmux, for running outside a multiplexer
-impl Default for Multiplexer {
-    fn default() -> Self {
-        Self(Box::new(Tmux))
-    }
-}
-
 impl Multiplexer {
     /// Detects the multiplexer sesh runs in
-    pub fn detect(shell: Option<String>) -> Option<Self> {
-        if let Some(pane) = tern::current_pane() {
-            Some(Self(Box::new(Tern { pane, shell })))
+    pub fn detect(shell: Option<String>, tui: bool) -> Result<Self> {
+        Ok(Self(if let Some(pane) = tern::current_pane() {
+            Box::new(Tern { pane, shell })
         } else if rex::inside() {
-            Some(Self(Box::new(Rex::new(shell))))
-        } else if tmux::inside() {
-            Some(Self(Box::new(Tmux)))
+            Box::new(Rex::new(shell))
+        } else if let Some(id) = tmux::current_id() {
+            Box::new(Tmux::new(id, tui)?)
+        } else if tui {
+            bail!(UserError(
+                "sesh tui must be run inside Tern, rex, or tmux".to_owned()
+            ));
         } else {
-            None
-        }
+            Box::new(Tmux::Outside)
+        }))
     }
 
     /// Creates the session if it isn't running, then switches to it

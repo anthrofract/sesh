@@ -619,6 +619,9 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
     if !model.act(|sesh, runner| sesh.delete_session(runner, &name))? {
         bail!(UserError(format!("No session for '{name}'.")));
     }
+    if name == model.session {
+        model.selected = None;
+    }
     Ok(Some(Message::Refresh))
 }
 

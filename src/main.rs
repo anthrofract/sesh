@@ -8,10 +8,9 @@ mod sesh;
 mod task;
 mod tui;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use config::Config;
-use error::UserError;
 use multiplexer::Multiplexer;
 use serde::Serialize;
 use sesh::Sesh;
@@ -103,18 +102,11 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut config = Config::load()?;
     let refresh_interval = config.refresh_interval;
-    let detected = Multiplexer::detect(config.shell.take());
-    let inside_multiplexer = detected.is_some();
-    let sesh = Sesh::new(detected.unwrap_or_default(), config);
+    let tui = matches!(cli.command, Command::Tui { .. });
+    let multiplexer = Multiplexer::detect(config.shell.take(), tui)?;
+    let sesh = Sesh::new(multiplexer, config);
     match cli.command {
-        Command::Tui { keys } => {
-            if !inside_multiplexer {
-                bail!(UserError(
-                    "sesh tui must be run inside Tern, rex, or tmux".to_owned()
-                ));
-            }
-            tui::run(sesh, keys.as_deref(), refresh_interval)
-        }
+        Command::Tui { keys } => tui::run(sesh, keys.as_deref(), refresh_interval),
         Command::Cli(command) => run_cli(sesh, command),
     }
 }
