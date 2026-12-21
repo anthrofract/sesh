@@ -73,11 +73,11 @@ enum CliCommand {
         #[arg(long)]
         task: Option<String>,
     },
-    /// Open a task's session, creating it if it isn't running
-    Open { task: String },
-    /// Start a task's session
+    /// Open a task or repo default session, creating it if it isn't running
+    Open { name: String },
+    /// Start a task or repo default session
     Start {
-        task: String,
+        name: String,
         /// Prompt for the agent pane
         #[arg(long)]
         prompt: Option<String>,
@@ -138,12 +138,12 @@ fn run_cli(mut sesh: Sesh, command: CliCommand) -> Result<()> {
         CliCommand::Drop { repo, task } => {
             print_json(&sesh.drop_checkout(&runner, task.as_deref(), &repo)?)
         }
-        CliCommand::Open { task } => sesh.open(&runner, &task),
-        CliCommand::Start { task, prompt } => {
-            print_json(&sesh.start(&runner, &task, prompt.as_deref())?)
+        CliCommand::Open { name } => sesh.open(&runner, &name),
+        CliCommand::Start { name, prompt } => {
+            print_json(&sesh.start(&runner, &name, prompt.as_deref())?)
         }
         CliCommand::Delete { task } => sesh.delete_task(&runner, &task),
-        CliCommand::Repos => print_json(&sesh.list_repos()),
+        CliCommand::Repos => print_json(&sesh.list_repos()?),
         CliCommand::Clone {
             url,
             repo_root,

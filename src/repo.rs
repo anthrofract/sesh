@@ -121,13 +121,6 @@ impl Repos {
         Ok(&self.repos[self.index(name)?])
     }
 
-    pub fn delete_repo(&mut self, name: &str) -> Result<Repo> {
-        let index = self.index(name)?;
-        let path = self.repos[index].path();
-        fs::remove_dir_all(path).with_context(|| format!("failed to delete {}", path.display()))?;
-        Ok(self.repos.remove(index))
-    }
-
     pub fn list(&self) -> &[Repo] {
         &self.repos
     }
@@ -156,10 +149,6 @@ impl Repo {
 
     pub fn revision_targets(&self) -> Result<Vec<String>> {
         jj::revision_targets(&self.path)
-    }
-
-    pub fn fetch(&self, runner: &Runner) -> Result<()> {
-        jj::fetch(runner, &self.path)
     }
 }
 
@@ -265,27 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn fetches_remote_bookmarks() -> Result<()> {
-        let root = TempDir::new()?;
-        let source = root.path().join("source");
-        init(&source)?;
-        let work = root.path().join("work");
-        fs::create_dir(&work)?;
-        let mut repos = Repos::discover(&[work])?;
-        let runner = Runner::default();
-        let repo = repos.clone_repo(&runner, "work", source.to_str().unwrap(), Some("hashi"))?;
-        assert_eq!(repo.name(), "hashi");
-        let jj = |args: &[&str]| query(Command::new("jj").arg("-R").arg(&source).args(args));
-        jj(&["describe", "-m", "upstream commit"])?;
-        jj(&["bookmark", "create", "fetched-branch", "-r", "@"])?;
-        let target = "fetched-branch@origin".to_owned();
-        assert!(!repo.revision_targets()?.contains(&target));
-        repo.fetch(&runner)?;
-        assert!(repo.revision_targets()?.contains(&target));
-        Ok(())
-    }
-
-    #[test]
     fn suggests_bookmarks_and_commit_and_change_ids() -> Result<()> {
         let root = TempDir::new()?;
         let path = root.path().join("hashi");
@@ -301,22 +269,6 @@ mod tests {
             let id = jj(&["log", "--no-graph", "-r", "feature/topic", "-T", template])?;
             assert!(targets.contains(&id), "{targets:?}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn deletes_only_the_named_repo() -> Result<()> {
-        let root = TempDir::new()?;
-        for name in ["hashi", "sui"] {
-            fs::create_dir_all(root.path().join(name).join(".jj/repo"))?;
-        }
-        let mut repos = Repos::discover(&[root.path().to_path_buf()])?;
-        let removed = repos.delete_repo("hashi")?;
-        assert_eq!(removed.name(), "hashi");
-        assert!(!removed.path().exists());
-        assert!(repos.get("hashi").unwrap_err().is::<UserError>());
-        assert!(repos.delete_repo("hashi").unwrap_err().is::<UserError>());
-        assert!(jj::is_repo(repos.get("sui")?.path()));
         Ok(())
     }
 }

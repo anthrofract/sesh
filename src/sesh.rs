@@ -4,13 +4,14 @@ use crate::{
     command::Runner,
     config::{Config, Pane},
     error::UserError,
-    multiplexer::{Multiplexer, Sessions},
-    repo::{Repo, Repos},
+    multiplexer::{self, Multiplexer, Sessions},
+    repo::{Repo, Repos, repo_name},
     task::{Task, Tasks},
 };
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     env, io,
     path::{Path, PathBuf},
 };
@@ -52,14 +53,44 @@ pub struct RepoInfo {
     pub name: String,
     pub repo_root: PathBuf,
     pub path: PathBuf,
+    pub running: bool,
 }
 
 impl RepoInfo {
-    fn new(repo: &Repo) -> Self {
+    fn new(repo: &Repo, running: bool) -> Self {
         Self {
             name: repo.name().to_owned(),
             repo_root: repo.repo_root().to_path_buf(),
             path: repo.path().to_path_buf(),
+            running,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum SessionInfo {
+    Task(TaskInfo),
+    Repo(RepoInfo),
+}
+
+enum SessionTarget<'a> {
+    Task(&'a Task),
+    Repo(&'a Repo),
+}
+
+impl<'a> SessionTarget<'a> {
+    fn name(&self) -> &'a str {
+        match self {
+            Self::Task(task) => task.id(),
+            Self::Repo(repo) => repo.name(),
+        }
+    }
+
+    fn path(&self) -> &'a Path {
+        match self {
+            Self::Task(task) => task.path(),
+            Self::Repo(repo) => repo.path(),
         }
     }
 }
@@ -93,6 +124,7 @@ impl Sesh {
         let repos = Repos::discover(&self.config.repo_roots)?;
         check_disjoint(&self.config.tasks_dir, repos.repo_roots())?;
         let tasks = Tasks::discover(&self.config.tasks_dir)?;
+        check_session_names(&tasks, &repos)?;
         self.repos = repos;
         self.tasks = tasks;
         Ok(())
@@ -114,18 +146,51 @@ impl Sesh {
         Ok(TaskInfo::new(self.tasks.get(&id)?, running))
     }
 
-    pub fn list_repos(&self) -> Vec<RepoInfo> {
-        let mut repos: Vec<_> = self.repos.list().iter().map(RepoInfo::new).collect();
+    pub fn list_repos(&self) -> Result<Vec<RepoInfo>> {
+        let running = self.sessions()?.running;
+        let mut repos: Vec<_> = self
+            .repos
+            .list()
+            .iter()
+            .map(|repo| RepoInfo::new(repo, running.contains_key(repo.name())))
+            .collect();
         repos.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-        repos
+        Ok(repos)
     }
 
     pub fn sessions(&self) -> Result<Sessions> {
-        self.multiplexer.sessions(&self.tasks, &self.config.windows)
+        let ids = self
+            .tasks
+            .list()
+            .iter()
+            .map(Task::id)
+            .chain(self.repos.list().iter().map(Repo::name));
+        self.multiplexer.sessions(ids, &self.config.windows)
+    }
+
+    fn resolve_session(&self, name: &str) -> Result<SessionTarget<'_>> {
+        if let Ok(task) = self.tasks.get(name) {
+            return Ok(SessionTarget::Task(task));
+        }
+        if let Ok(repo) = self.repos.get(name) {
+            return Ok(SessionTarget::Repo(repo));
+        }
+        bail!(UserError(format!("no task or repo named {name}")));
+    }
+
+    fn session_conflict(&self, name: &str) -> Option<(&'static str, &str)> {
+        let session = multiplexer::session_name(name);
+        session_entries(&self.tasks, &self.repos)
+            .find(|(_, existing)| multiplexer::session_name(existing) == session)
     }
 
     fn resolve_task(&self, explicit: Option<&str>) -> Result<(String, Option<bool>)> {
         if let Some(id) = explicit {
+            if self.repos.get(id).is_ok() {
+                bail!(UserError(format!(
+                    "'{id}' is a repo default workspace, not a task."
+                )));
+            }
             self.tasks.get(id)?;
             return Ok((id.to_owned(), None));
         }
@@ -135,12 +200,16 @@ impl Sesh {
         {
             return Ok((id, None));
         }
-        if let Some(id) = self
-            .sessions()
-            .ok()
-            .and_then(|s| self.tasks.get(&s.current).ok().map(|t| t.id().to_owned()))
-        {
-            return Ok((id, Some(true)));
+        if let Ok(sessions) = self.sessions() {
+            if self.tasks.get(&sessions.current).is_ok() {
+                return Ok((sessions.current, Some(true)));
+            }
+            if self.repos.get(&sessions.current).is_ok() {
+                bail!(UserError(format!(
+                    "Inside repo '{}' default session, not a task.",
+                    sessions.current
+                )));
+            }
         }
         bail!(UserError(
             "No task specified and not inside a task.".to_owned()
@@ -174,7 +243,21 @@ impl Sesh {
             checkouts.push(self.repos.get(repo)?);
         }
 
-        let id = name.map_or_else(|| self.tasks.unused_id(), str::to_owned);
+        let id = match name {
+            Some(id) => {
+                if let Some((kind, other)) = self.session_conflict(id)
+                    && !(kind == "task" && other == id)
+                {
+                    bail!(UserError(format!(
+                        "Task name '{id}' conflicts with {kind} '{other}'."
+                    )));
+                }
+                id.to_owned()
+            }
+            None => self
+                .tasks
+                .unused_id(|id| self.session_conflict(id).is_some()),
+        };
         let mut task = self.tasks.new_task(&id)?;
         for repo in checkouts {
             task = match self.tasks.checkout(runner, &id, repo, revision) {
@@ -214,32 +297,43 @@ impl Sesh {
         Ok(TaskInfo::new(task, running))
     }
 
-    pub fn open(&self, runner: &Runner, task: &str) -> Result<()> {
-        let task = self.tasks.get(task)?;
-        self.multiplexer.open(runner, task, &self.config.windows)
+    pub fn open(&self, runner: &Runner, name: &str) -> Result<()> {
+        let target = self.resolve_session(name)?;
+        self.multiplexer
+            .open(runner, target.name(), target.path(), &self.config.windows)
     }
 
-    pub fn start(&self, runner: &Runner, task: &str, prompt: Option<&str>) -> Result<TaskInfo> {
-        let task = self.tasks.get(task)?;
+    pub fn start(&self, runner: &Runner, name: &str, prompt: Option<&str>) -> Result<SessionInfo> {
+        let target = self.resolve_session(name)?;
         let windows = &self.config.windows;
         let mut panes = windows.iter().flat_map(|window| &window.panes);
         if prompt.is_some() && !panes.any(Pane::is_agent) {
             bail!(UserError("No agent pane is configured.".to_owned()));
         }
-        self.multiplexer.start(runner, task, windows, prompt)?;
-        Ok(TaskInfo::new(task, true))
+        self.multiplexer
+            .start(runner, target.name(), target.path(), windows, prompt)?;
+        Ok(match target {
+            SessionTarget::Task(task) => SessionInfo::Task(TaskInfo::new(task, true)),
+            SessionTarget::Repo(repo) => SessionInfo::Repo(RepoInfo::new(repo, true)),
+        })
     }
 
     /// Close the session last so deleting the task sesh runs in still completes
     pub fn delete_task(&mut self, runner: &Runner, task: &str) -> Result<()> {
+        if self.repos.get(task).is_ok() {
+            bail!(UserError(format!(
+                "Cannot delete repo '{task}' default workspace."
+            )));
+        }
         self.tasks = Tasks::discover(&self.config.tasks_dir)?;
         let task = self.tasks.delete_task(runner, task)?;
-        self.multiplexer.close(runner, &task)?;
+        self.multiplexer.close(runner, task.id())?;
         Ok(())
     }
 
-    pub fn delete_session(&self, runner: &Runner, task: &str) -> Result<bool> {
-        self.multiplexer.close(runner, self.tasks.get(task)?)
+    pub fn delete_session(&self, runner: &Runner, name: &str) -> Result<bool> {
+        let target = self.resolve_session(name)?;
+        self.multiplexer.close(runner, target.name())
     }
 
     pub fn clone_repo(
@@ -249,31 +343,45 @@ impl Sesh {
         url: &str,
         name: Option<&str>,
     ) -> Result<RepoInfo> {
-        let repo = self.repos.clone_repo(runner, repo_root, url, name)?;
-        Ok(RepoInfo::new(repo))
-    }
-
-    pub fn delete_repo(&mut self, repo: &str) -> Result<()> {
-        let tasks = Tasks::discover(&self.config.tasks_dir)?;
-        let users = tasks.tasks_using_repo(repo);
-        if !users.is_empty() {
+        let resolved = name.unwrap_or_else(|| repo_name(url));
+        if let Some((kind, other)) = self.session_conflict(resolved)
+            && !(kind == "repo" && other == resolved)
+        {
             bail!(UserError(format!(
-                "Repo '{repo}' is checked out in: {}.",
-                users.join(", ")
+                "Repo name '{resolved}' conflicts with {kind} '{other}'."
             )));
         }
-        self.tasks = tasks;
-        self.repos.delete_repo(repo)?;
-        Ok(())
-    }
-
-    pub fn fetch(&self, runner: &Runner, repo: &str) -> Result<()> {
-        self.repos.get(repo)?.fetch(runner)
+        let repo = self.repos.clone_repo(runner, repo_root, url, name)?;
+        Ok(RepoInfo::new(repo, false))
     }
 
     pub fn revision_targets(&self, repo: &str) -> Result<Vec<String>> {
         self.repos.get(repo)?.revision_targets()
     }
+}
+
+fn session_entries<'a>(
+    tasks: &'a Tasks,
+    repos: &'a Repos,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    repos
+        .list()
+        .iter()
+        .map(|repo| ("repo", repo.name()))
+        .chain(tasks.list().iter().map(|task| ("task", task.id())))
+}
+
+fn check_session_names(tasks: &Tasks, repos: &Repos) -> Result<()> {
+    let mut seen: HashMap<String, (&str, &str)> = HashMap::new();
+    for (kind, id) in session_entries(tasks, repos) {
+        let name = multiplexer::session_name(id);
+        if let Some((other_kind, other)) = seen.insert(name, (kind, id)) {
+            bail!(UserError(format!(
+                "{kind} '{id}' conflicts with {other_kind} '{other}' session name"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn check_disjoint(tasks_dir: &Path, repo_roots: &[PathBuf]) -> Result<()> {
@@ -345,6 +453,23 @@ mod tests {
                 std::slice::from_ref(&canonical_root)
             )
             .is_ok()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_colliding_task_and_repo_session_names() -> Result<()> {
+        let root = TempDir::new()?;
+        let repo_root = root.path().join("projects");
+        let tasks_dir = root.path().join("tasks");
+        std::fs::create_dir_all(repo_root.join("foo.bar/.jj/repo"))?;
+        std::fs::create_dir_all(tasks_dir.join("foo_bar"))?;
+        let repos = Repos::discover(&[repo_root])?;
+        let tasks = Tasks::discover(&tasks_dir)?;
+        assert!(
+            check_session_names(&tasks, &repos)
+                .unwrap_err()
+                .is::<UserError>()
         );
         Ok(())
     }

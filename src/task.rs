@@ -86,7 +86,7 @@ impl Tasks {
         Ok(&mut self.tasks[index])
     }
 
-    pub fn unused_id(&self) -> String {
+    pub fn unused_id(&self, taken: impl Fn(&str) -> bool) -> String {
         let words = bip39::Language::English.word_list();
         let mut rng = rand::rng();
         let mut word = || words.choose(&mut rng).expect("the word list isn't empty");
@@ -96,6 +96,7 @@ impl Tasks {
                 .tasks
                 .binary_search_by(|task| task.id.cmp(&id))
                 .is_err()
+                && !taken(&id)
             {
                 return id;
             }
@@ -199,14 +200,6 @@ impl Tasks {
         };
         self.get(name.to_str()?).ok().map(Task::id)
     }
-
-    pub fn tasks_using_repo(&self, repo_name: &str) -> Vec<&str> {
-        self.tasks
-            .iter()
-            .filter(|task| task.has_repo(repo_name))
-            .map(Task::id)
-            .collect()
-    }
 }
 
 impl Task {
@@ -268,7 +261,6 @@ mod tests {
         let fix = tasks.get("fix")?;
         assert_eq!(fix.repos(), ["hashi", "sui"]);
         assert_eq!(fix.checkout_path("hashi"), fix.path().join("hashi"));
-        assert_eq!(tasks.tasks_using_repo("sui"), ["docs", "fix"]);
         assert!(Tasks::discover(&dir.join(".DS_Store")).is_err());
         Ok(())
     }
@@ -305,7 +297,7 @@ mod tests {
         tasks.new_task("docs")?;
         let ids: Vec<_> = tasks.list().iter().map(Task::id).collect();
         assert_eq!(ids, ["docs", "fix"]);
-        let id = tasks.unused_id();
+        let id = tasks.unused_id(|_| false);
         let (first, second) = id.split_once('-').unwrap();
         let words = bip39::Language::English.word_list();
         assert!(words.contains(&first) && words.contains(&second));

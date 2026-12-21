@@ -70,11 +70,6 @@ pub fn clone(runner: &Runner, url: &str, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn fetch(runner: &Runner, repo: &Path) -> Result<()> {
-    runner.run(jj(runner, Some(repo)).args(["--ignore-working-copy", "git", "fetch"]))?;
-    Ok(())
-}
-
 pub fn revision_targets(repo: &Path) -> Result<Vec<String>> {
     let template = concat!(
         r#"change_id.shortest(8) ++ "\n""#,

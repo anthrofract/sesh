@@ -356,23 +356,21 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
             }
             Row::Heading(heading) => {
                 let folded = model.folded.contains(heading);
-                let mut spans = vec!["  ".into(), arrow(folded), " ".into()];
-                match heading {
-                    Heading::NoRepo => spans.push("No repo".light_blue().bold()),
-                    Heading::Repo(name) => {
-                        let path = tilde(model.repo(name).path(), &model.home);
-                        let (dir, base) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
-                        spans.extend([
-                            dir.to_owned().light_blue(),
-                            base.to_owned().light_blue().bold(),
-                        ]);
-                    }
-                }
-                Line::from(spans)
+                let label = match heading {
+                    Heading::All => "*".to_owned(),
+                    Heading::NoRepo => "∅".to_owned(),
+                    Heading::Repo(name) => tilde(model.repo(name).path(), &model.home),
+                };
+                Line::from(vec![
+                    "  ".into(),
+                    arrow(folded),
+                    " ".into(),
+                    label.light_blue(),
+                ])
             }
-            Row::Task { heading, task } => {
-                let current = task == &model.session;
-                let session = model.running.get(task);
+            Row::Default(label) | Row::Task { task: label, .. } => {
+                let current = label == &model.session;
+                let session = model.running.get(label);
                 let dot = if current {
                     "●".blue()
                 } else if session.is_some() {
@@ -380,27 +378,19 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                 } else {
                     "○".into()
                 };
-                let others = model.other_repos(heading, task);
-                let suffix = (!others.is_empty()).then(|| format!(" (+{})", others.join(", ")));
                 if let Some(session) = session {
-                    let len =
-                        task.chars().count() + suffix.as_ref().map_or(0, |s| s.chars().count());
+                    let len = label.chars().count();
                     width = width.max(len);
                     if let Some(title) = &session.title {
                         titles.push((lines.len(), len, title));
                     }
                 }
-                let mut spans = vec!["      ".into(), dot, " ".into()];
-                spans.push(if current {
-                    task.clone().bold()
+                let name = if current {
+                    label.to_owned().bold()
                 } else {
-                    task.clone().into()
-                });
-                if let Some(suffix) = suffix {
-                    let suffix = suffix.dark_gray();
-                    spans.push(if current { suffix.bold() } else { suffix });
-                }
-                Line::from(spans)
+                    label.to_owned().into()
+                };
+                Line::from(vec!["      ".into(), dot, " ".into(), name])
             }
         };
         lines.push(line);

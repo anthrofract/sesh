@@ -1,4 +1,4 @@
-//! The multiplexer that runs each task's session
+//! The multiplexer that runs each task or repo default session
 
 mod rex;
 mod tern;
@@ -8,7 +8,6 @@ use crate::{
     command::Runner,
     config::{Pane, Window},
     error::UserError,
-    task::{Task, Tasks},
 };
 use anyhow::{Result, bail};
 use rex::Rex;
@@ -132,10 +131,10 @@ impl Multiplexer {
     }
 
     /// Creates the session if it isn't running, then switches to it
-    pub fn open(&self, runner: &Runner, task: &Task, windows: &[Window]) -> Result<()> {
-        let name = name(task);
+    pub fn open(&self, runner: &Runner, id: &str, dir: &Path, windows: &[Window]) -> Result<()> {
+        let name = session_name(id);
         if !self.0.exists(&name)? {
-            self.0.create(runner, &name, task.path(), windows, None)?;
+            self.0.create(runner, &name, dir, windows, None)?;
         }
         self.0.switch(runner, &name)
     }
@@ -144,22 +143,20 @@ impl Multiplexer {
     pub fn start(
         &self,
         runner: &Runner,
-        task: &Task,
+        id: &str,
+        dir: &Path,
         windows: &[Window],
         prompt: Option<&str>,
     ) -> Result<()> {
-        let name = name(task);
+        let name = session_name(id);
         if self.0.exists(&name)? {
-            bail!(UserError(format!(
-                "Session '{}' is already running.",
-                task.id()
-            )));
+            bail!(UserError(format!("Session '{id}' is already running.")));
         }
-        self.0.create(runner, &name, task.path(), windows, prompt)
+        self.0.create(runner, &name, dir, windows, prompt)
     }
 
-    pub fn close(&self, runner: &Runner, task: &Task) -> Result<bool> {
-        let name = name(task);
+    pub fn close(&self, runner: &Runner, id: &str) -> Result<bool> {
+        let name = session_name(id);
         let running = self.0.exists(&name)?;
         if running {
             self.0.kill(runner, &name)?;
@@ -167,23 +164,32 @@ impl Multiplexer {
         Ok(running)
     }
 
-    pub fn sessions(&self, tasks: &Tasks, windows: &[Window]) -> Result<Sessions> {
+    pub fn sessions<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+        windows: &[Window],
+    ) -> Result<Sessions> {
         let agent = configured_agent(windows);
         let window = agent.map(|agent| agent.window);
-        let mut current = String::new();
+        let mut raw_current = None;
         let mut sessions = HashMap::new();
         for raw in self.0.list(window.as_slice())? {
             if raw.current {
-                current = task_id(tasks, &raw.name);
+                raw_current = Some(raw.name.clone());
             }
             sessions.insert(raw.name, (raw.panes, raw.last_attached));
         }
+        let mut current = None;
         let mut running = HashMap::new();
-        for task in tasks.list() {
-            if let Some((panes, last_attached)) = sessions.remove(&name(task)) {
+        for id in ids {
+            let name = session_name(id);
+            if raw_current.as_deref() == Some(name.as_str()) {
+                current = Some(id.to_owned());
+            }
+            if let Some((panes, last_attached)) = sessions.remove(&name) {
                 let title = agent.and_then(|agent| agent.title(panes));
                 running.insert(
-                    task.id().to_owned(),
+                    id.to_owned(),
                     Session {
                         title,
                         last_attached,
@@ -191,7 +197,10 @@ impl Multiplexer {
                 );
             }
         }
-        Ok(Sessions { running, current })
+        Ok(Sessions {
+            running,
+            current: current.or(raw_current).unwrap_or_default(),
+        })
     }
 }
 
@@ -230,7 +239,7 @@ fn configured_agent(windows: &[Window]) -> Option<Agent<'_>> {
 
 pub struct Sessions {
     pub running: HashMap<String, Session>,
-    /// The current task id, or the session name if unrelated to a task. Empty outside a multiplexer.
+    /// The current task or repo name, or the raw session name if unrelated. Empty outside a multiplexer.
     pub current: String,
 }
 
@@ -241,18 +250,9 @@ pub struct Session {
     pub last_attached: u64,
 }
 
-fn task_id(tasks: &Tasks, session: &str) -> String {
-    tasks
-        .list()
-        .iter()
-        .find(|task| name(task) == session)
-        .map_or(session, Task::id)
-        .to_owned()
-}
-
 /// Replace characters tmux can't target
-fn name(task: &Task) -> String {
-    task.id().replace(['.', ':', '$'], "_")
+pub(crate) fn session_name(id: &str) -> String {
+    id.replace(['.', ':', '$'], "_")
 }
 
 #[cfg(test)]

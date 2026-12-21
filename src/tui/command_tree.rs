@@ -33,7 +33,6 @@ impl CommandTree {
         let clone = KeyCode::Char('C');
         let c = KeyCode::Char('c');
         let d = KeyCode::Char('d');
-        let f = KeyCode::Char('f');
         let n = KeyCode::Char('n');
         let s = KeyCode::Char('s');
         tree.bind("Commands", "Open", &[KeyCode::Enter], Some(Message::Open));
@@ -73,48 +72,22 @@ impl CommandTree {
         );
         tree.bind(
             "Delete",
-            "Task or repo",
+            "Task",
             &[d, KeyCode::Char('D')],
             Some(Message::Delete),
         );
-        tree.bind("Commands", "Fetch", &[f], None);
-        tree.bind("Fetch", "Default", &[f, f], Some(Message::Fetch));
         tree.bind("Commands", "New", &[n], None);
         tree.bind(
             "New",
             "Random named task",
             &[n, n],
-            Some(Message::New {
-                named: false,
-                on_target: false,
-            }),
-        );
-        tree.bind(
-            "New",
-            "Random named task on target",
-            &[n, KeyCode::Char('N')],
-            Some(Message::New {
-                named: false,
-                on_target: true,
-            }),
+            Some(Message::New { named: false }),
         );
         tree.bind(
             "New",
             "Custom named task",
             &[n, c],
-            Some(Message::New {
-                named: true,
-                on_target: false,
-            }),
-        );
-        tree.bind(
-            "New",
-            "Custom named task on target",
-            &[n, clone],
-            Some(Message::New {
-                named: true,
-                on_target: true,
-            }),
+            Some(Message::New { named: true }),
         );
         tree.bind(
             "New",
