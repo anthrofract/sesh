@@ -22,15 +22,14 @@ use ratatui::{
     },
     layout::{Position, Rect},
     style::Color,
-    widgets::ListState,
 };
 use ratatui_textarea::{CursorMove, TextArea};
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     env,
     path::PathBuf,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 use terminal::Terminal;
 use view::{Screen, selection_color};
@@ -39,13 +38,12 @@ struct Model {
     sesh: Sesh,
     terminal: Terminal,
     running: HashMap<String, Session>,
-    last_operations: HashMap<String, SystemTime>,
     rows: Vec<Row>,
-    folded: HashSet<Heading>,
-    folded_groups: HashSet<Group>,
     session: String,
     home: PathBuf,
-    cursor: ListState,
+    selected: Option<usize>,
+    /// The scroll offset includes section headings and the separator
+    offset: usize,
     list_area: Rect,
     commands: CommandTree,
     pending_keys: Vec<KeyCode>,
@@ -114,33 +112,15 @@ impl Input {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Group {
-    Active,
-    Inactive,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Heading {
-    All,
-    NoRepo,
-    Repo(String),
-}
-
-#[derive(Clone, PartialEq)]
 enum Row {
-    Group(Group),
-    Heading(Heading),
-    Default(String),
-    Task { heading: Heading, task: String },
+    Task(String),
+    Default { name: String, checkouts: usize },
 }
 
 impl Row {
-    fn session(&self) -> Option<&str> {
+    fn session(&self) -> &str {
         match self {
-            Self::Default(repo) => Some(repo),
-            Self::Task { task, .. } => Some(task),
-            _ => None,
+            Self::Task(name) | Self::Default { name, .. } => name,
         }
     }
 }
@@ -153,13 +133,11 @@ impl Model {
             sesh,
             terminal,
             running: HashMap::new(),
-            last_operations: HashMap::new(),
             rows: Vec::new(),
-            folded: HashSet::new(),
-            folded_groups: HashSet::new(),
             session: String::new(),
             home: env::home_dir().context("could not determine the home directory")?,
-            cursor: ListState::default(),
+            selected: None,
+            offset: 0,
             list_area: Rect::ZERO,
             commands: CommandTree::new(),
             pending_keys: Vec::new(),
@@ -172,16 +150,8 @@ impl Model {
         Ok(model)
     }
 
-    fn load(&mut self, select: Option<Row>) -> Result<()> {
+    fn load(&mut self, select: Option<&str>) -> Result<()> {
         self.sesh.load()?;
-        let selected = select.or_else(|| self.selected().cloned());
-        self.last_operations = self
-            .sesh
-            .repos()
-            .list()
-            .iter()
-            .filter_map(|repo| Some((repo.name().to_owned(), repo.last_operation()?)))
-            .collect();
         let result = match self.sesh.sessions() {
             Ok(sessions) => {
                 self.running = sessions.running;
@@ -190,7 +160,14 @@ impl Model {
             }
             Err(err) => Err(err),
         };
-        self.build_rows(selected);
+        let rows = self.build_rows();
+        let index_of = |name: &str| rows.iter().position(|row| row.session() == name);
+        self.selected = select
+            .or_else(|| self.selected.map(|i| self.rows[i].session()))
+            .and_then(index_of)
+            .or_else(|| index_of(&self.session))
+            .or_else(|| (!rows.is_empty()).then_some(0));
+        self.rows = rows;
         self.last_refresh = Instant::now();
         result
     }
@@ -199,121 +176,37 @@ impl Model {
         !matches!(self.panel, Some(Panel::Input(_))) && self.pending_keys.is_empty()
     }
 
-    fn build_rows(&mut self, selected: Option<Row>) {
-        let selected_heading = match &selected {
-            Some(Row::Task { heading, .. }) => {
-                self.folded.remove(heading);
-                Some(heading.clone())
+    fn build_rows(&self) -> Vec<Row> {
+        let tasks = self.sesh.tasks().list();
+        let repos = self.sesh.repos().list();
+        let mut rows = Vec::with_capacity(tasks.len() + repos.len());
+        let attached = |row: &Row| self.running.get(row.session()).map(|s| s.last_attached);
+
+        let mut counts = HashMap::<&str, usize>::new();
+        for task in tasks {
+            for repo in task.repos() {
+                *counts.entry(repo).or_default() += 1;
             }
-            Some(Row::Default(repo)) => {
-                let heading = Heading::Repo(repo.clone());
-                self.folded.remove(&heading);
-                Some(heading)
-            }
-            Some(Row::Heading(heading)) => Some(heading.clone()),
-            _ => None,
-        };
-        let mut rows = Vec::new();
-        for (group, headings) in self.groups() {
-            rows.push(Row::Group(group));
-            if selected_heading
-                .as_ref()
-                .is_some_and(|heading| headings.contains(heading))
-            {
-                self.folded_groups.remove(&group);
-            }
-            if self.folded_groups.contains(&group) {
-                continue;
-            }
-            for heading in headings {
-                if self.folded.contains(&heading) {
-                    rows.push(Row::Heading(heading));
-                    continue;
-                }
-                rows.push(Row::Heading(heading.clone()));
-                if let Heading::Repo(repo) = &heading {
-                    rows.push(Row::Default(repo.clone()));
-                }
-                rows.extend(self.matching_tasks(&heading).map(|task| Row::Task {
-                    heading: heading.clone(),
-                    task: task.id().to_owned(),
-                }));
-            }
+            rows.push(Row::Task(task.id().to_owned()));
         }
-        self.rows = rows;
-        let index = selected
-            .and_then(|selected| self.rows.iter().position(|row| *row == selected))
-            .or_else(|| {
-                self.rows
-                    .iter()
-                    .position(|row| row.session() == Some(self.session.as_str()))
-            })
-            .unwrap_or(0);
-        self.cursor.select(Some(index));
-    }
+        // Tasks are already alphabetical; keep that order for inactive sessions and ties.
+        rows.sort_by_key(|row| Reverse(attached(row)));
 
-    fn matching_tasks<'a>(&'a self, heading: &'a Heading) -> impl Iterator<Item = &'a Task> {
-        self.sesh
-            .tasks()
-            .list()
-            .iter()
-            .filter(move |task| match heading {
-                Heading::All => true,
-                Heading::NoRepo => !task
-                    .repos()
-                    .iter()
-                    .any(|repo| self.sesh.repos().get(repo).is_ok()),
-                Heading::Repo(name) => task.has_repo(name),
-            })
-    }
-
-    fn groups(&self) -> [(Group, Vec<Heading>); 2] {
-        let repos = self
-            .sesh
-            .repos()
-            .list()
-            .iter()
-            .map(|repo| Heading::Repo(repo.name().to_owned()));
-        let (mut active, mut inactive): (Vec<_>, Vec<_>) = [Heading::All, Heading::NoRepo]
-            .into_iter()
-            .chain(repos)
-            .partition(|heading| self.group(heading) == Group::Active);
-        for headings in [&mut active, &mut inactive] {
-            headings.sort_by_cached_key(|heading| {
-                let (last_op, path) = match heading {
-                    Heading::All | Heading::NoRepo => (None, None),
-                    Heading::Repo(name) => {
-                        (self.last_operations.get(name), Some(self.repo(name).path()))
-                    }
-                };
-                (
-                    *heading != Heading::All,
-                    Reverse((self.last_attached(heading), last_op)),
-                    path,
-                )
-            });
-        }
-        [(Group::Active, active), (Group::Inactive, inactive)]
-    }
-
-    fn last_attached(&self, heading: &Heading) -> Option<u64> {
-        let default = match heading {
-            Heading::Repo(name) => self.running.get(name).map(|session| session.last_attached),
-            Heading::All | Heading::NoRepo => None,
-        };
-        self.matching_tasks(heading)
-            .filter_map(|task| self.running.get(task.id()))
-            .map(|session| session.last_attached)
-            .chain(default)
-            .max()
-    }
-
-    fn group(&self, heading: &Heading) -> Group {
-        if self.last_attached(heading).is_some() {
-            Group::Active
-        } else {
-            Group::Inactive
-        }
+        rows.extend(repos.iter().map(|repo| Row::Default {
+            name: repo.name().to_owned(),
+            checkouts: counts.get(repo.name()).copied().unwrap_or_default(),
+        }));
+        rows[tasks.len()..].sort_by_cached_key(|row| {
+            let repo = self.repo(row.session());
+            let last_attached = attached(row);
+            let last_op = if last_attached.is_none() {
+                repo.last_operation()
+            } else {
+                None
+            };
+            (Reverse(last_attached), Reverse(last_op), repo.path())
+        });
+        rows
     }
 
     fn repo(&self, name: &str) -> &Repo {
@@ -323,49 +216,45 @@ impl Model {
             .expect("rows are rebuilt whenever repos change")
     }
 
-    fn selected(&self) -> Option<&Row> {
-        self.rows.get(self.cursor.selected()?)
+    fn task(&self, id: &str) -> &Task {
+        self.sesh
+            .tasks()
+            .get(id)
+            .expect("rows are rebuilt whenever tasks change")
     }
 
-    fn selected_heading(&self) -> Result<Heading> {
-        match self.selected() {
-            Some(Row::Heading(heading) | Row::Task { heading, .. }) => Ok(heading.clone()),
-            Some(Row::Default(repo)) => Ok(Heading::Repo(repo.clone())),
-            _ => bail!(invalid_selection()),
+    fn selected(&self) -> Result<&Row> {
+        let index = self
+            .selected
+            .ok_or_else(|| UserError("No session selected.".to_owned()))?;
+        Ok(&self.rows[index])
+    }
+
+    fn selected_task(&self) -> Result<&Task> {
+        match self.selected()? {
+            Row::Task(id) => Ok(self.task(id)),
+            Row::Default { .. } => bail!(UserError("Select a task.".to_owned())),
         }
     }
 
-    fn selected_session(&self) -> Result<(Row, String)> {
-        let Some(row) = self.selected() else {
-            bail!(invalid_selection());
-        };
-        let Some(name) = row.session() else {
-            bail!(invalid_selection());
-        };
-        Ok((row.clone(), name.to_owned()))
-    }
-
-    fn selected_task(&self) -> Result<(Heading, String)> {
-        match self.selected() {
-            Some(Row::Task { heading, task }) => Ok((heading.clone(), task.clone())),
-            _ => bail!(invalid_selection()),
-        }
-    }
-
-    fn session_row(&self, id: &str) -> Option<Row> {
-        if self.sesh.repos().get(id).is_ok() {
-            return Some(Row::Default(id.to_owned()));
-        }
-        let task = self.sesh.tasks().get(id).ok()?;
-        let heading = task
+    fn repo_candidates(&self, task: Option<&Task>) -> Vec<Candidate> {
+        let mut repos: Vec<_> = self
+            .sesh
             .repos()
+            .list()
             .iter()
-            .find(|repo| self.sesh.repos().get(repo).is_ok())
-            .map_or(Heading::NoRepo, |repo| Heading::Repo(repo.clone()));
-        Some(Row::Task {
-            heading,
-            task: id.to_owned(),
-        })
+            .filter(|repo| task.is_none_or(|task| !task.has_repo(repo.name())))
+            .collect();
+        repos.sort_unstable_by_key(|repo| repo.path());
+        repos
+            .into_iter()
+            .map(|repo| Candidate {
+                display: repo.name().to_owned(),
+                value: repo.name().to_owned(),
+                primary_offset: None,
+                detail: Some(view::tilde(repo.path(), &self.home)),
+            })
+            .collect()
     }
 
     fn ask(&mut self, input: Input) {
@@ -387,7 +276,7 @@ impl Model {
     fn draw(&mut self) -> Result<()> {
         let screen = Screen::new(self);
         self.terminal.draw(|frame| {
-            self.list_area = screen.draw(frame, &mut self.cursor, self.panel.as_mut());
+            self.list_area = screen.draw(frame, &mut self.offset, self.panel.as_mut());
         })
     }
 }
@@ -395,14 +284,12 @@ impl Model {
 #[derive(Clone, Copy)]
 enum Message {
     Quit,
-    MoveDown,
-    MoveUp,
+    Move(isize),
     ShowHelp,
     ClosePanel,
     Refresh,
     Open,
-    New { named: bool },
-    NewEmpty { named: bool },
+    New { named: bool, checkout: bool },
     Checkout { on_target: bool },
     DropRepo,
     Clone { named: bool },
@@ -410,8 +297,6 @@ enum Message {
     Delete,
     DeleteSession,
     Click(Position),
-    RightClick(Position),
-    ToggleFold,
     Find { open: bool, active: bool },
     Start,
     StartWithPrompt,
@@ -450,9 +335,8 @@ fn next_message(model: &mut Model, refresh_interval: Option<Duration>) -> Result
             let position = Position::new(column, row);
             match kind {
                 MouseEventKind::Down(MouseButton::Left) => Some(Message::Click(position)),
-                MouseEventKind::Down(MouseButton::Right) => Some(Message::RightClick(position)),
-                MouseEventKind::ScrollDown => Some(Message::MoveDown),
-                MouseEventKind::ScrollUp => Some(Message::MoveUp),
+                MouseEventKind::ScrollDown => Some(Message::Move(1)),
+                MouseEventKind::ScrollUp => Some(Message::Move(-1)),
                 _ => None,
             }
         }
@@ -486,11 +370,10 @@ fn handle(model: &mut Model, mut next: Option<Message>) -> Result<()> {
     Ok(())
 }
 
-const NAVIGATION_HELP: [(&str, &str); 9] = [
+const NAVIGATION_HELP: [(&str, &str); 8] = [
     ("?", "Show help"),
     ("j/↓", "Move down"),
     ("k/↑", "Move up"),
-    ("Tab", "Toggle fold"),
     ("PgUp/PgDn", "Scroll command output"),
     ("Bksp", "Refresh"),
     ("/", "Find session"),
@@ -533,9 +416,8 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
             None
         }
         KeyCode::Char('q') => Some(Message::Quit),
-        KeyCode::Char('j') | KeyCode::Down => Some(Message::MoveDown),
-        KeyCode::Char('k') | KeyCode::Up => Some(Message::MoveUp),
-        KeyCode::Tab => Some(Message::ToggleFold),
+        KeyCode::Char('j') | KeyCode::Down => Some(Message::Move(1)),
+        KeyCode::Char('k') | KeyCode::Up => Some(Message::Move(-1)),
         KeyCode::Backspace => Some(Message::Refresh),
         KeyCode::Char('/') => Some(Message::Find {
             open: false,
@@ -574,11 +456,15 @@ fn command_message(model: &mut Model, key: KeyCode) -> Option<Message> {
 fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
     match message {
         Message::Quit => model.quit = true,
-        Message::MoveDown => model.cursor.select_next(),
-        Message::MoveUp => model.cursor.select_previous(),
-        Message::Click(position) => return Ok(click(model, position, false)),
-        Message::RightClick(position) => return Ok(click(model, position, true)),
-        Message::ToggleFold => toggle_fold(model),
+        Message::Move(delta) => {
+            if let Some(index) = model.selected
+                && let Some(next) = index.checked_add_signed(delta)
+                && next < model.rows.len()
+            {
+                model.selected = Some(next);
+            }
+        }
+        Message::Click(position) => click(model, position),
         Message::ShowHelp => show_help(model),
         Message::ClosePanel => {
             model.pending_keys.clear();
@@ -587,24 +473,29 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         Message::Find { open, active } => find(model, open, active),
         Message::Refresh => model.load(None)?,
         Message::Open => return open(model),
-        Message::New { named } => {
-            let heading = model.selected_heading()?;
-            return new_task(model, heading, named);
+        Message::New { named, checkout } => {
+            if !named {
+                return new_task(model, None, checkout);
+            }
+            model.ask(Input::new(
+                "Task name".to_owned(),
+                "",
+                move |model, name| new_task(model, Some(name), checkout),
+            ));
         }
-        Message::NewEmpty { named } => return new_task(model, Heading::NoRepo, named),
         Message::Checkout { on_target } => checkout(model, on_target)?,
         Message::DropRepo => drop_repo(model)?,
         Message::Clone { named } => ask_clone_url(model, named),
         Message::Start => {
-            let (row, name) = model.selected_session()?;
-            return start_session(model, row, name, None);
+            let name = model.selected()?.session().to_owned();
+            return start_session(model, &name, None);
         }
         Message::StartWithPrompt => {
-            let (row, name) = model.selected_session()?;
+            let name = model.selected()?.session().to_owned();
             model.ask(Input::new(
                 format!("Prompt for '{name}'"),
                 "",
-                move |model, prompt| start_session(model, row, name, Some(&prompt)),
+                move |model, prompt| start_session(model, &name, Some(&prompt)),
             ));
         }
         Message::SubmitInput => {
@@ -620,44 +511,16 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
     Ok(None)
 }
 
-/// Selects the clicked row, and toggles its fold if `toggle`.
-fn click(model: &mut Model, position: Position, toggle: bool) -> Option<Message> {
-    let index = model
-        .list_area
-        .contains(position)
-        .then(|| model.cursor.offset() + usize::from(position.y - model.list_area.y))
-        .filter(|index| *index < model.rows.len())?;
-    model.cursor.select(Some(index));
-    toggle.then_some(Message::ToggleFold)
-}
-
-/// On a task, fold its heading
-fn toggle_fold(model: &mut Model) {
-    let selected = match model.selected().cloned() {
-        Some(Row::Group(group)) => {
-            if !model.folded_groups.remove(&group) {
-                model.folded_groups.insert(group);
-            }
-            Some(Row::Group(group))
-        }
-        Some(Row::Heading(heading)) => {
-            if !model.folded.remove(&heading) {
-                model.folded.insert(heading.clone());
-            }
-            Some(Row::Heading(heading))
-        }
-        Some(Row::Default(repo)) => {
-            let heading = Heading::Repo(repo);
-            model.folded.insert(heading.clone());
-            Some(Row::Heading(heading))
-        }
-        Some(Row::Task { heading, .. }) => {
-            model.folded.insert(heading.clone());
-            Some(Row::Heading(heading))
-        }
-        None => None,
-    };
-    model.build_rows(selected);
+fn click(model: &mut Model, position: Position) {
+    if !model.list_area.contains(position) {
+        return;
+    }
+    let line = model.offset + usize::from(position.y - model.list_area.y);
+    if let Some(index) = view::row_index(line, model.sesh.tasks().list().len())
+        && index < model.rows.len()
+    {
+        model.selected = Some(index);
+    }
 }
 
 fn show_help(model: &mut Model) {
@@ -676,32 +539,42 @@ fn show_help(model: &mut Model) {
 
 fn find(model: &mut Model, open: bool, active: bool) {
     model.pending_keys.clear();
-    let tasks = model.sesh.tasks().list().iter().map(|task| {
-        let display = if task.repos().is_empty() {
-            task.id().to_owned()
-        } else {
-            format!("{} ({})", task.id(), task.repos().join(", "))
-        };
-        (task.id(), display, model.running.get(task.id()))
-    });
-    let defaults = model.sesh.repos().list().iter().map(|repo| {
-        (
-            repo.name(),
-            view::tilde(repo.path(), &model.home),
-            model.running.get(repo.name()),
-        )
-    });
-    let mut items: Vec<_> = tasks
-        .chain(defaults)
-        .filter(|(_, _, session)| !active || session.is_some())
+    let mut items: Vec<_> = model
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let session = model.running.get(row.session());
+            (!active || session.is_some()).then_some((row, session))
+        })
         .collect();
-    items.sort_unstable_by_key(|(id, _, session)| (Reverse(session.map(|s| s.last_attached)), *id));
+    items.sort_unstable_by_key(|(row, session)| {
+        (Reverse(session.map(|s| s.last_attached)), row.session())
+    });
     let candidates = items
         .into_iter()
-        .map(|(id, display, session)| Candidate {
-            display,
-            value: id.to_owned(),
-            detail: session.and_then(|s| s.title.clone()),
+        .map(|(row, session)| {
+            let (display, primary_offset) = match row {
+                Row::Task(id) => {
+                    let repos = model.task(id).repos();
+                    let display = if repos.is_empty() {
+                        id.clone()
+                    } else {
+                        format!("{id} ({})", repos.join(", "))
+                    };
+                    (display, Some(0))
+                }
+                Row::Default { name, .. } => {
+                    let path = view::tilde(model.repo(name).path(), &model.home);
+                    let offset = path.strip_suffix(name).map(|prefix| prefix.chars().count());
+                    (path, offset)
+                }
+            };
+            Candidate {
+                display,
+                primary_offset,
+                value: row.session().to_owned(),
+                detail: session.and_then(|s| s.title.clone()),
+            }
         })
         .collect();
     let prompt = match (open, active) {
@@ -713,41 +586,36 @@ fn find(model: &mut Model, open: bool, active: bool) {
         prompt.to_owned(),
         candidates,
         move |model, id| {
-            let row = model.session_row(&id);
-            model.build_rows(row);
+            model.selected = model.rows.iter().position(|row| row.session() == id);
             Ok(open.then_some(Message::Open))
         },
     ));
 }
 
 fn open(model: &mut Model) -> Result<Option<Message>> {
-    let Some(name) = model.selected().and_then(Row::session) else {
+    let Ok(row) = model.selected() else {
         return Ok(None);
     };
-    model.sesh.open(&Runner::default(), name)?;
+    model.sesh.open(&Runner::default(), row.session())?;
     Ok(Some(Message::Quit))
 }
 
 fn delete(model: &mut Model) -> Result<Option<Message>> {
-    match model.selected().cloned() {
-        Some(Row::Task { heading, task }) => {
-            let result = model.act(|sesh, runner| sesh.delete_task(runner, &task));
-            let loaded = model.load(Some(Row::Heading(heading)));
-            result?;
-            loaded?;
-        }
-        Some(Row::Default(_)) => {
-            bail!(UserError(
-                "Cannot delete a repo's default workspace.".to_owned()
-            ));
-        }
-        _ => bail!(invalid_selection()),
-    }
+    let Row::Task(task) = model.selected()? else {
+        bail!(UserError(
+            "Cannot delete a repo's default workspace.".to_owned()
+        ));
+    };
+    let task = task.clone();
+    let result = model.act(|sesh, runner| sesh.delete_task(runner, &task));
+    let loaded = model.load(None);
+    result?;
+    loaded?;
     Ok(None)
 }
 
 fn delete_session(model: &mut Model) -> Result<Option<Message>> {
-    let (_, name) = model.selected_session()?;
+    let name = model.selected()?.session().to_owned();
     if !model.act(|sesh, runner| sesh.delete_session(runner, &name))? {
         bail!(UserError(format!("No session for '{name}'.")));
     }
@@ -755,44 +623,21 @@ fn delete_session(model: &mut Model) -> Result<Option<Message>> {
 }
 
 fn checkout(model: &mut Model, on_target: bool) -> Result<()> {
-    let (heading, task) = model.selected_task()?;
-    let task_obj = model.sesh.tasks().get(&task)?;
-    let mut repos: Vec<_> = model
-        .sesh
-        .repos()
-        .list()
-        .iter()
-        .filter(|repo| !task_obj.has_repo(repo.name()))
-        .collect();
-    if repos.is_empty() {
+    let task = model.selected_task()?;
+    let candidates = model.repo_candidates(Some(task));
+    let task = task.id().to_owned();
+    if candidates.is_empty() {
         bail!(UserError(format!(
             "All repos are already checked out in '{task}'."
         )));
     }
-    repos.sort_unstable_by_key(|repo| repo.path());
-    let candidates = repos
-        .into_iter()
-        .map(|repo| Candidate {
-            display: repo.name().to_owned(),
-            value: repo.name().to_owned(),
-            detail: Some(view::tilde(repo.path(), &model.home)),
-        })
-        .collect();
     model.ask(Input::picker(
         format!("Checkout into '{task}'"),
         candidates,
         move |model, repo| {
-            let next_heading = if heading == Heading::All {
-                Heading::All
-            } else {
-                Heading::Repo(repo.clone())
-            };
             with_revision(model, repo, on_target, move |model, repo, revision| {
                 model.act(|sesh, runner| sesh.checkout(runner, Some(&task), &repo, revision))?;
-                model.load(Some(Row::Task {
-                    heading: next_heading,
-                    task,
-                }))?;
+                model.load(Some(&task))?;
                 Ok(None)
             })
         },
@@ -801,8 +646,9 @@ fn checkout(model: &mut Model, on_target: bool) -> Result<()> {
 }
 
 fn drop_repo(model: &mut Model) -> Result<()> {
-    let (heading, task) = model.selected_task()?;
-    let repos = model.sesh.tasks().get(&task)?.repos();
+    let task = model.selected_task()?;
+    let repos = task.repos();
+    let task = task.id().to_owned();
     if repos.is_empty() {
         bail!(UserError(format!(
             "Task '{task}' has no checked-out repos."
@@ -813,6 +659,7 @@ fn drop_repo(model: &mut Model) -> Result<()> {
         .map(|repo| Candidate {
             display: repo.clone(),
             value: repo.clone(),
+            primary_offset: None,
             detail: None,
         })
         .collect();
@@ -820,18 +667,8 @@ fn drop_repo(model: &mut Model) -> Result<()> {
         format!("Drop repo from '{task}'"),
         candidates,
         move |model, repo| {
-            let updated =
-                model.act(|sesh, runner| sesh.drop_checkout(runner, Some(&task), &repo))?;
-            let heading = match heading {
-                Heading::All => Heading::All,
-                Heading::Repo(ref name) if *name != repo => heading,
-                _ => updated
-                    .repos
-                    .into_iter()
-                    .find(|c| model.sesh.repos().get(&c.name).is_ok())
-                    .map_or(Heading::NoRepo, |c| Heading::Repo(c.name)),
-            };
-            model.load(Some(Row::Task { heading, task }))?;
+            model.act(|sesh, runner| sesh.drop_checkout(runner, Some(&task), &repo))?;
+            model.load(Some(&task))?;
             Ok(None)
         },
     ));
@@ -850,6 +687,7 @@ fn ask_clone_repo_root(model: &mut Model, url: String, named: bool) {
         Some(Candidate {
             display: view::tilde(root, &model.home),
             value: root.file_name()?.to_str()?.to_owned(),
+            primary_offset: None,
             detail: None,
         })
     });
@@ -871,41 +709,26 @@ fn ask_clone_repo_root(model: &mut Model, url: String, named: bool) {
     ));
 }
 
-fn invalid_selection() -> UserError {
-    UserError("Invalid selection.".to_owned())
-}
-
-fn start_session(
-    model: &mut Model,
-    row: Row,
-    name: String,
-    prompt: Option<&str>,
-) -> Result<Option<Message>> {
-    model.act(|sesh, runner| sesh.start(runner, &name, prompt))?;
-    model.load(Some(row))?;
+fn start_session(model: &mut Model, name: &str, prompt: Option<&str>) -> Result<Option<Message>> {
+    model.act(|sesh, runner| sesh.start(runner, name, prompt))?;
+    model.load(Some(name))?;
     Ok(None)
 }
 
-fn new_task(model: &mut Model, heading: Heading, named: bool) -> Result<Option<Message>> {
-    let create = move |model: &mut Model, name: Option<&str>| {
-        let repos = match &heading {
-            Heading::All | Heading::NoRepo => &[][..],
-            Heading::Repo(repo) => std::slice::from_ref(repo),
-        };
-        let created = model.act(|sesh, runner| sesh.new_task(runner, name, repos, None))?;
-        model.load(Some(Row::Task {
-            heading,
-            task: created.id,
-        }))?;
+fn new_task(model: &mut Model, name: Option<String>, checkout: bool) -> Result<Option<Message>> {
+    let create = move |model: &mut Model, repos: &[String]| {
+        let created =
+            model.act(|sesh, runner| sesh.new_task(runner, name.as_deref(), repos, None))?;
+        model.load(Some(&created.id))?;
         Ok(None)
     };
-    if !named {
-        return create(model, None);
+    if !checkout {
+        return create(model, &[]);
     }
-    model.ask(Input::new(
-        "Task name".to_owned(),
-        "",
-        move |model, name| create(model, Some(&name)),
+    model.ask(Input::picker(
+        "Checkout repo".to_owned(),
+        model.repo_candidates(None),
+        move |model, repo| create(model, &[repo]),
     ));
     Ok(None)
 }
@@ -926,6 +749,7 @@ fn with_revision(
         .map(|target| Candidate {
             display: target.clone(),
             value: target,
+            primary_offset: None,
             detail: None,
         })
         .collect();
@@ -944,6 +768,6 @@ fn clone_repo(
     name: Option<&str>,
 ) -> Result<Option<Message>> {
     let repo = model.act(|sesh, runner| sesh.clone_repo(runner, repo_root, url, name))?;
-    model.load(Some(Row::Heading(Heading::Repo(repo.name))))?;
+    model.load(Some(&repo.name))?;
     Ok(None)
 }

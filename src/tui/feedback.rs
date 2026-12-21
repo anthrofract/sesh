@@ -36,7 +36,7 @@ impl Model {
                     event::read()?;
                 }
                 self.terminal.draw(|frame| {
-                    screen.draw_commands(frame, &mut self.cursor, entries, &mut scroll);
+                    screen.draw_commands(frame, &mut self.offset, entries, &mut scroll);
                 })
             },
         );

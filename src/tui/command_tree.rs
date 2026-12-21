@@ -77,30 +77,19 @@ impl CommandTree {
             Some(Message::Delete),
         );
         tree.bind("Commands", "New", &[n], None);
-        tree.bind(
-            "New",
-            "Random named task",
-            &[n, n],
-            Some(Message::New { named: false }),
-        );
-        tree.bind(
-            "New",
-            "Custom named task",
-            &[n, c],
-            Some(Message::New { named: true }),
-        );
-        tree.bind(
-            "New",
-            "Random named empty task",
-            &[n, KeyCode::Char('e')],
-            Some(Message::NewEmpty { named: false }),
-        );
-        tree.bind(
-            "New",
-            "Custom named empty task",
-            &[n, KeyCode::Char('E')],
-            Some(Message::NewEmpty { named: true }),
-        );
+        for (key, description, named, checkout) in [
+            ('n', "Task with random name", false, false),
+            ('N', "Task with custom name", true, false),
+            ('c', "Task with random name and a checkout", false, true),
+            ('C', "Task with custom name and a checkout", true, true),
+        ] {
+            tree.bind(
+                "New",
+                description,
+                &[n, KeyCode::Char(key)],
+                Some(Message::New { named, checkout }),
+            );
+        }
         tree.bind(
             "Commands",
             "Find and open",

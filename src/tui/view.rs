@@ -1,5 +1,5 @@
 use super::{
-    Entry, Group, Heading, Input, Model, Panel, Row, Scroll,
+    Entry, Input, Model, Panel, Row, Scroll,
     command_tree::HelpGroup,
     picker::{Match, Picker},
 };
@@ -24,20 +24,25 @@ const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧
 pub(super) struct Screen {
     header: Line<'static>,
     list: List<'static>,
+    selected: Option<usize>,
+    task_count: usize,
     selection_color: Color,
 }
 
 impl Screen {
     pub fn new(model: &Model) -> Self {
+        let task_count = model.sesh.tasks().list().len();
         Self {
             header: header(model),
-            list: List::new(lines(model))
+            list: List::new(lines(model, task_count))
                 .highlight_style(Style::new().bold().bg(model.selection_color)),
+            selected: model.selected,
+            task_count,
             selection_color: model.selection_color,
         }
     }
 
-    fn layout(&self, frame: &mut Frame, cursor: &mut ListState, panel_height: u16) -> (Rect, Rect) {
+    fn layout(&self, frame: &mut Frame, offset: &mut usize, panel_height: u16) -> (Rect, Rect) {
         let [header, _, list, panel] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
@@ -46,14 +51,27 @@ impl Screen {
         ])
         .areas(frame.area());
         frame.render_widget(&self.header, header);
-        frame.render_stateful_widget(&self.list, list, cursor);
+        // Selection indexes sessions, but scrolling and mouse positions count every line.
+        let selected = self
+            .selected
+            .map(|row| row + if row < self.task_count { 1 } else { 3 });
+        let last_offset = self.list.len().saturating_sub(usize::from(list.height));
+        let start = match self.selected {
+            None | Some(0) => 0,
+            Some(_) => (*offset).min(last_offset),
+        };
+        let mut visual = ListState::default()
+            .with_selected(selected)
+            .with_offset(start);
+        frame.render_stateful_widget(&self.list, list, &mut visual);
+        *offset = visual.offset();
         (list, panel)
     }
 
     pub fn draw_commands(
         &self,
         frame: &mut Frame,
-        cursor: &mut ListState,
+        offset: &mut usize,
         entries: &[Entry],
         scroll: &mut Scroll,
     ) -> Rect {
@@ -61,7 +79,7 @@ impl Screen {
         let paragraph = command_paragraph(entries, frame.count());
         let rows = paragraph.line_count(area.width).min(u16::MAX as usize) as u16;
         let height = rows.saturating_add(2).min(area.height.saturating_sub(4));
-        let (list, panel) = self.layout(frame, cursor, height);
+        let (list, panel) = self.layout(frame, offset, height);
         scroll.height = panel.height.saturating_sub(2);
         let bottom = rows.saturating_sub(scroll.height);
         scroll.back = scroll.back.min(bottom);
@@ -74,14 +92,9 @@ impl Screen {
         list
     }
 
-    pub fn draw(
-        &self,
-        frame: &mut Frame,
-        cursor: &mut ListState,
-        panel: Option<&mut Panel>,
-    ) -> Rect {
+    pub fn draw(&self, frame: &mut Frame, offset: &mut usize, panel: Option<&mut Panel>) -> Rect {
         if let Some(Panel::Commands { entries, scroll }) = panel {
-            return self.draw_commands(frame, cursor, entries, scroll);
+            return self.draw_commands(frame, offset, entries, scroll);
         }
         let panel = panel.as_deref();
         let paragraph = panel.and_then(panel_text).map(|text| {
@@ -105,7 +118,7 @@ impl Screen {
             (_, Some(paragraph)) => paragraph.line_count(frame.area().width) as u16 + 1,
             _ => 0,
         };
-        let (list_area, panel_area) = self.layout(frame, cursor, panel_height);
+        let (list_area, panel_area) = self.layout(frame, offset, panel_height);
         if let Some(paragraph) = paragraph {
             frame.render_widget(paragraph, panel_area);
         }
@@ -340,71 +353,97 @@ fn header(model: &Model) -> Line<'static> {
     )
 }
 
-fn lines(model: &Model) -> Vec<Line<'static>> {
-    let mut width = 0;
-    let mut titles = Vec::new();
-    let mut lines = Vec::with_capacity(model.rows.len());
-    for row in &model.rows {
-        let line = match row {
-            Row::Group(group) => {
-                let label = match group {
-                    Group::Active => "Active",
-                    Group::Inactive => "Inactive",
-                };
-                let folded = model.folded_groups.contains(group);
-                Line::from(vec![arrow(folded), " ".into(), label.yellow()])
-            }
-            Row::Heading(heading) => {
-                let folded = model.folded.contains(heading);
-                let label = match heading {
-                    Heading::All => "*".to_owned(),
-                    Heading::NoRepo => "∅".to_owned(),
-                    Heading::Repo(name) => tilde(model.repo(name).path(), &model.home),
-                };
-                Line::from(vec![
-                    "  ".into(),
-                    arrow(folded),
-                    " ".into(),
-                    label.light_blue(),
-                ])
-            }
-            Row::Default(label) | Row::Task { task: label, .. } => {
-                let current = label == &model.session;
-                let session = model.running.get(label);
-                let dot = if current {
-                    "●".blue()
-                } else if session.is_some() {
-                    "●".light_green()
-                } else {
-                    "○".into()
-                };
-                if let Some(session) = session {
-                    let len = label.chars().count();
-                    width = width.max(len);
-                    if let Some(title) = &session.title {
-                        titles.push((lines.len(), len, title));
-                    }
-                }
-                let name = if current {
-                    label.to_owned().bold()
-                } else {
-                    label.to_owned().into()
-                };
-                Line::from(vec!["      ".into(), dot, " ".into(), name])
-            }
-        };
-        lines.push(line);
+/// The caller checks the resulting session index against the current rows.
+pub(super) fn row_index(line: usize, task_count: usize) -> Option<usize> {
+    match line {
+        0 => None,
+        n if n <= task_count => Some(n - 1),
+        n if n <= task_count + 2 => None,
+        _ => Some(line - 3),
     }
-    for (index, len, title) in titles {
-        lines[index]
-            .spans
-            .extend([" ".repeat(width - len + 2).into(), title.clone().magenta()]);
-    }
-    lines
 }
 
-fn arrow(folded: bool) -> Span<'static> {
-    if folded { "▸" } else { "▾" }.dark_gray()
+fn session_line<'a>(
+    model: &'a Model,
+    name: &str,
+    label: Span<'static>,
+) -> (Line<'static>, Option<&'a str>) {
+    let current = name == model.session;
+    let session = model.running.get(name);
+    let dot = if current {
+        "●".blue()
+    } else if session.is_some() {
+        "●".light_green()
+    } else {
+        "○".into()
+    };
+    let label = if current { label.bold() } else { label };
+    let title = session.and_then(|s| s.title.as_deref());
+    let mut spans = Vec::with_capacity(if title.is_some() { 8 } else { 6 });
+    spans.extend(["  ".into(), dot, " ".into(), label]);
+    (Line::from(spans), title)
+}
+
+fn task_line<'a>(model: &'a Model, id: &str, id_width: usize) -> (Line<'static>, Option<&'a str>) {
+    let label = Span::raw(id.to_owned());
+    let padding = id_width - label.width() + 2;
+    let (mut line, title) = session_line(model, id, label);
+    let repos = model.task(id).repos();
+    if !repos.is_empty() {
+        line.spans
+            .extend([" ".repeat(padding).into(), repos.join(" ").dark_gray()]);
+    }
+    (line, title)
+}
+
+fn repo_line<'a>(
+    model: &'a Model,
+    name: &str,
+    checkouts: usize,
+) -> (Line<'static>, Option<&'a str>) {
+    let label = tilde(model.repo(name).path(), &model.home).light_blue();
+    let (mut line, title) = session_line(model, name, label);
+    if checkouts > 0 {
+        line.spans.push(format!(" ({checkouts})").dark_gray());
+    }
+    (line, title)
+}
+
+fn lines(model: &Model, task_count: usize) -> Vec<Line<'static>> {
+    let (tasks, repos) = model.rows.split_at(task_count);
+    let id_width = tasks
+        .iter()
+        .map(|row| Span::raw(row.session()).width())
+        .max()
+        .unwrap_or(0);
+    let mut lines = Vec::with_capacity(model.rows.len() + 3);
+    let mut titles = Vec::new();
+    for (heading, rows) in [("Tasks", tasks), ("Repos", repos)] {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines.push(Line::from(heading.yellow()));
+        let mut width = 0;
+        for row in rows {
+            let (line, title) = match row {
+                Row::Task(id) => task_line(model, id, id_width),
+                Row::Default { name, checkouts } => repo_line(model, name, *checkouts),
+            };
+            let len = line.width();
+            width = width.max(len);
+            if let Some(title) = title {
+                titles.push((lines.len(), len, title));
+            }
+            lines.push(line);
+        }
+        for (index, len, title) in titles.drain(..) {
+            let padding = width - len + 2;
+            lines[index]
+                .spans
+                .extend([" ".repeat(padding).into(), title.to_owned().magenta()]);
+        }
+    }
+    lines
 }
 
 pub(super) fn tilde(path: &Path, home: &Path) -> String {
@@ -446,10 +485,44 @@ mod tests {
     use ratatui_textarea::CursorMove;
 
     #[test]
+    fn returning_to_the_first_repo_reveals_the_empty_tasks_section() {
+        let mut screen = Screen {
+            header: Line::default(),
+            list: List::new(["Tasks", "", "Repos", "first", "second"])
+                .highlight_style(Style::new().bold()),
+            selected: Some(1),
+            task_count: 0,
+            selection_color: Color::Reset,
+        };
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(12, 6)).unwrap();
+        let mut offset = 0;
+        terminal
+            .draw(|frame| {
+                screen.draw(frame, &mut offset, None);
+            })
+            .unwrap();
+        assert_eq!(row_index(offset + 3, 0), Some(1));
+
+        screen.selected = Some(0);
+        let frame = terminal
+            .draw(|frame| {
+                screen.draw(frame, &mut offset, None);
+            })
+            .unwrap();
+        assert_eq!(frame.buffer[(0, 2)].symbol(), "T");
+        assert!(frame.buffer[(0, 5)].modifier.contains(Modifier::BOLD));
+        assert_eq!(offset, 0);
+        assert_eq!([0, 1, 2].map(|line| row_index(line, 0)), [None; 3]);
+    }
+
+    #[test]
     fn wrapped_output_follows_the_latest_text_and_pages_back_to_earlier_commands() {
         let screen = Screen {
             header: Line::default(),
             list: List::default(),
+            selected: None,
+            task_count: 0,
             selection_color: Color::Reset,
         };
         let entries = [
@@ -469,7 +542,7 @@ mod tests {
         let mut render = |scroll: &mut Scroll| -> String {
             let frame = terminal
                 .draw(|frame| {
-                    screen.draw_commands(frame, &mut ListState::default(), &entries, scroll);
+                    screen.draw_commands(frame, &mut 0, &entries, scroll);
                 })
                 .unwrap();
             frame
