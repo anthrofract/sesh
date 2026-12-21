@@ -343,14 +343,19 @@ fn help_text(groups: &[HelpGroup]) -> Text<'static> {
 }
 
 fn header(model: &Model) -> Line<'static> {
-    Line::from_iter(
-        [
-            ("session", model.session.clone()),
-            ("running", model.running.len().to_string()),
-        ]
+    let tasks = model.sesh.tasks().list();
+    let checkouts: usize = tasks.iter().map(|task| task.repos().len()).sum();
+    let fields = [
+        ("session", model.session.clone()),
+        ("repos", model.sesh.repos().list().len().to_string()),
+        ("checkouts", checkouts.to_string()),
+        ("tasks", tasks.len().to_string()),
+        ("sessions", model.running.len().to_string()),
+    ];
+    let spans = fields
         .into_iter()
-        .flat_map(|(label, value)| [format!("{label}: ").blue(), value.green(), "  ".into()]),
-    )
+        .flat_map(|(label, value)| [format!("{label}: ").blue(), value.green(), "  ".into()]);
+    Line::from_iter(iter::once("  ".light_red()).chain(spans))
 }
 
 /// The caller checks the resulting session index against the current rows.
