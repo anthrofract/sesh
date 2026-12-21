@@ -728,6 +728,10 @@ fn new_task(model: &mut Model, name: Option<String>, checkout: bool) -> Result<O
     if !checkout {
         return create(model, &[]);
     }
+    if let Ok(Row::Default { name, .. }) = model.selected() {
+        let repo = name.clone();
+        return create(model, &[repo]);
+    }
     model.ask(Input::picker(
         "Checkout repo".to_owned(),
         model.repo_candidates(None),
