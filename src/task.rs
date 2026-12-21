@@ -7,6 +7,9 @@ use std::{
     process::Command,
 };
 
+const TITLE_FILE: &str = "task-title.txt";
+const METADATA_DIR: &str = ".sesh";
+
 #[derive(Debug, Default)]
 pub struct Tasks {
     tasks_dir: PathBuf,
@@ -17,6 +20,7 @@ pub struct Tasks {
 pub struct Task {
     id: String,
     path: PathBuf,
+    title: Option<String>,
     repos: Vec<String>,
 }
 
@@ -48,6 +52,7 @@ impl Tasks {
             }
             let path = entry.path();
             let id = dir_name(&path)?;
+            let mut title = None;
             let mut repos = Vec::new();
             for child in
                 fs::read_dir(&path).with_context(|| format!("failed to read {}", path.display()))?
@@ -57,12 +62,19 @@ impl Tasks {
                     continue;
                 }
                 let path = child.path();
-                if jj::is_secondary_workspace(&path) {
+                if path.ends_with(METADATA_DIR) {
+                    title = fs::read_to_string(path.join(TITLE_FILE)).ok();
+                } else if jj::is_secondary_workspace(&path) {
                     repos.push(dir_name(&path)?);
                 }
             }
             repos.sort_unstable();
-            tasks.push(Task { id, path, repos });
+            tasks.push(Task {
+                id,
+                path,
+                title,
+                repos,
+            });
         }
         tasks.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         Ok(Self { tasks_dir, tasks })
@@ -82,7 +94,7 @@ impl Tasks {
         Ok(&self.tasks[self.index(id)?])
     }
 
-    fn get_mut(&mut self, id: &str) -> Result<&mut Task> {
+    pub fn get_mut(&mut self, id: &str) -> Result<&mut Task> {
         let index = self.index(id)?;
         Ok(&mut self.tasks[index])
     }
@@ -126,6 +138,7 @@ impl Tasks {
             Task {
                 id: id.to_owned(),
                 path,
+                title: None,
                 repos: Vec::new(),
             },
         );
@@ -205,6 +218,30 @@ impl Task {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn update_title(&mut self, title: &str) {
+        let title = title.trim();
+        if title.is_empty() || self.title() == Some(title) {
+            return;
+        }
+        self.title = Some(title.to_owned());
+
+        // A failed save shouldn't hide the live title or interrupt the session
+        let dir = self.path.join(METADATA_DIR);
+        if dir.symlink_metadata().is_ok_and(|m| m.is_dir()) || fs::create_dir(&dir).is_ok() {
+            let file = dir.join(TITLE_FILE);
+            if !file.is_symlink() {
+                let _ = fs::write(file, title);
+            }
+        }
     }
 
     pub fn repos(&self) -> &[String] {
@@ -311,6 +348,32 @@ mod tests {
         let words = bip39::Language::English.word_list();
         assert!(words.contains(&first) && words.contains(&second));
         tasks.new_task(&runner, &id)?;
+        Ok(())
+    }
+
+    #[test]
+    fn persists_only_changed_nonempty_task_titles() -> Result<()> {
+        let root = TempDir::new()?;
+        let dir = root.path().join("fix");
+        fs::create_dir(&dir)?;
+        let mut tasks = Tasks::discover(root.path())?;
+        let task = tasks.get_mut("fix")?;
+        assert_eq!(task.title(), None);
+        task.update_title(" ");
+        assert!(!dir.join(".sesh").exists());
+
+        task.update_title("Fix discovery");
+        let file = dir.join(".sesh/task-title.txt");
+        fs::File::open(&file)?.set_modified(std::time::UNIX_EPOCH)?;
+        let mut tasks = Tasks::discover(root.path())?;
+        let task = tasks.get_mut("fix")?;
+        assert_eq!(task.title(), Some("Fix discovery"));
+        task.update_title("Fix discovery");
+        task.update_title("");
+        assert_eq!(file.metadata()?.modified()?, std::time::UNIX_EPOCH);
+
+        task.update_title("Fix task discovery");
+        assert_eq!(fs::read_to_string(file)?, "Fix task discovery");
         Ok(())
     }
 

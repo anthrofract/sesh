@@ -223,6 +223,13 @@ impl Model {
             .expect("rows are rebuilt whenever tasks change")
     }
 
+    fn title(&self, row: &Row) -> Option<&str> {
+        match row {
+            Row::Task(id) => self.task(id).title(),
+            Row::Default { name, .. } => self.running.get(name)?.title.as_deref(),
+        }
+    }
+
     fn selected(&self) -> Result<&Row> {
         let index = self
             .selected
@@ -552,7 +559,7 @@ fn find(model: &mut Model, open: bool, active: bool) {
     });
     let candidates = items
         .into_iter()
-        .map(|(row, session)| {
+        .map(|(row, _)| {
             let (display, primary_offset) = match row {
                 Row::Task(id) => {
                     let repos = model.task(id).repos();
@@ -573,7 +580,7 @@ fn find(model: &mut Model, open: bool, active: bool) {
                 display,
                 primary_offset,
                 value: row.session().to_owned(),
-                detail: session.and_then(|s| s.title.clone()),
+                detail: model.title(row).map(str::to_owned),
             }
         })
         .collect();

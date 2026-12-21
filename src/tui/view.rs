@@ -368,50 +368,40 @@ pub(super) fn row_index(line: usize, task_count: usize) -> Option<usize> {
     }
 }
 
-fn session_line<'a>(
-    model: &'a Model,
-    name: &str,
-    label: Span<'static>,
-) -> (Line<'static>, Option<&'a str>) {
+fn session_line(model: &Model, name: &str, label: Span<'static>) -> Line<'static> {
     let current = name == model.session;
-    let session = model.running.get(name);
     let dot = if current {
         "●".blue()
-    } else if session.is_some() {
+    } else if model.running.contains_key(name) {
         "●".light_green()
     } else {
         "○".into()
     };
     let label = if current { label.bold() } else { label };
-    let title = session.and_then(|s| s.title.as_deref());
-    let mut spans = Vec::with_capacity(if title.is_some() { 8 } else { 6 });
+    let mut spans = Vec::with_capacity(8);
     spans.extend(["  ".into(), dot, " ".into(), label]);
-    (Line::from(spans), title)
+    Line::from(spans)
 }
 
-fn task_line<'a>(model: &'a Model, id: &str, id_width: usize) -> (Line<'static>, Option<&'a str>) {
+fn task_line(model: &Model, id: &str, id_width: usize) -> Line<'static> {
     let label = Span::raw(id.to_owned());
     let padding = id_width - label.width() + 2;
-    let (mut line, title) = session_line(model, id, label);
+    let mut line = session_line(model, id, label);
     let repos = model.task(id).repos();
     if !repos.is_empty() {
         line.spans
             .extend([" ".repeat(padding).into(), repos.join(" ").dark_gray()]);
     }
-    (line, title)
+    line
 }
 
-fn repo_line<'a>(
-    model: &'a Model,
-    name: &str,
-    checkouts: usize,
-) -> (Line<'static>, Option<&'a str>) {
+fn repo_line(model: &Model, name: &str, checkouts: usize) -> Line<'static> {
     let label = tilde(model.repo(name).path(), &model.home).light_blue();
-    let (mut line, title) = session_line(model, name, label);
+    let mut line = session_line(model, name, label);
     if checkouts > 0 {
         line.spans.push(format!(" ({checkouts})").dark_gray());
     }
-    (line, title)
+    line
 }
 
 fn lines(model: &Model, task_count: usize) -> Vec<Line<'static>> {
@@ -430,13 +420,13 @@ fn lines(model: &Model, task_count: usize) -> Vec<Line<'static>> {
         lines.push(Line::from(heading.yellow()));
         let mut width = 0;
         for row in rows {
-            let (line, title) = match row {
+            let line = match row {
                 Row::Task(id) => task_line(model, id, id_width),
                 Row::Default { name, checkouts } => repo_line(model, name, *checkouts),
             };
             let len = line.width();
             width = width.max(len);
-            if let Some(title) = title {
+            if let Some(title) = model.title(row) {
                 titles.push((lines.len(), len, title));
             }
             lines.push(line);

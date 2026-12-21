@@ -19,6 +19,7 @@ use std::{
 #[derive(Debug, Serialize)]
 pub struct TaskInfo {
     pub id: String,
+    pub title: Option<String>,
     pub path: PathBuf,
     pub running: bool,
     pub repos: Vec<CheckoutInfo>,
@@ -28,6 +29,7 @@ impl TaskInfo {
     fn new(task: &Task, running: bool) -> Self {
         Self {
             id: task.id().to_owned(),
+            title: task.title().map(str::to_owned),
             path: task.path().to_path_buf(),
             running,
             repos: task
@@ -166,8 +168,17 @@ impl Sesh {
         Ok(repos)
     }
 
-    pub fn sessions(&self) -> Result<Sessions> {
-        self.sessions_with_panes(&self.config.windows, self.config.repo_windows())
+    pub fn sessions(&mut self) -> Result<Sessions> {
+        let sessions =
+            self.sessions_with_panes(&self.config.windows, self.config.repo_windows())?;
+        for (name, session) in &sessions.running {
+            if let Some(title) = &session.title
+                && let Ok(task) = self.tasks.get_mut(name)
+            {
+                task.update_title(title);
+            }
+        }
+        Ok(sessions)
     }
 
     fn sessions_with_panes(
