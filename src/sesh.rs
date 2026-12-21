@@ -95,6 +95,13 @@ impl SessionTarget<'_> {
             Self::Repo(repo) => repo.path(),
         }
     }
+
+    fn windows<'a>(&self, config: &'a Config) -> &'a [Window] {
+        match self {
+            Self::Task(_) => &config.windows,
+            Self::Repo(_) => config.repo_windows(),
+        }
+    }
 }
 
 pub struct Sesh {
@@ -133,7 +140,7 @@ impl Sesh {
     }
 
     pub fn list(&self) -> Result<Vec<TaskInfo>> {
-        let running = self.sessions_with_panes(&[])?.running;
+        let running = self.sessions_with_panes(&[], &[])?.running;
         Ok(self
             .tasks
             .list()
@@ -148,7 +155,7 @@ impl Sesh {
     }
 
     pub fn list_repos(&self) -> Result<Vec<RepoInfo>> {
-        let running = self.sessions_with_panes(&[])?.running;
+        let running = self.sessions_with_panes(&[], &[])?.running;
         let mut repos: Vec<_> = self
             .repos
             .list()
@@ -160,12 +167,20 @@ impl Sesh {
     }
 
     pub fn sessions(&self) -> Result<Sessions> {
-        self.sessions_with_panes(&self.config.windows)
+        self.sessions_with_panes(&self.config.windows, self.config.repo_windows())
     }
 
-    fn sessions_with_panes(&self, windows: &[Window]) -> Result<Sessions> {
-        let ids = session_entries(&self.tasks, &self.repos).map(|(_, name)| name);
-        self.multiplexer.sessions(ids, windows)
+    fn sessions_with_panes(
+        &self,
+        task_windows: &[Window],
+        repo_windows: &[Window],
+    ) -> Result<Sessions> {
+        self.multiplexer.sessions(
+            self.tasks.list().iter().map(Task::id),
+            self.repos.list().iter().map(Repo::name),
+            task_windows,
+            repo_windows,
+        )
     }
 
     fn resolve_session(&self, name: &str) -> Result<SessionTarget<'_>> {
@@ -185,7 +200,7 @@ impl Sesh {
     }
 
     fn resolve_name(&self, explicit: Option<&str>) -> Result<(String, bool)> {
-        let sessions = self.sessions_with_panes(&[])?;
+        let sessions = self.sessions_with_panes(&[], &[])?;
         let name = match explicit {
             Some(name) => name.to_owned(),
             None if sessions.current_managed => sessions.current,
@@ -289,12 +304,12 @@ impl Sesh {
     pub fn open(&self, runner: &Runner, name: &str) -> Result<()> {
         let target = self.resolve_session(name)?;
         self.multiplexer
-            .open(runner, name, target.path(), &self.config.windows)
+            .open(runner, name, target.path(), target.windows(&self.config))
     }
 
     pub fn start(&self, runner: &Runner, name: &str, prompt: Option<&str>) -> Result<SessionInfo> {
         let target = self.resolve_session(name)?;
-        let windows = &self.config.windows;
+        let windows = target.windows(&self.config);
         let mut panes = windows.iter().flat_map(|window| &window.panes);
         if prompt.is_some() && !panes.any(Pane::is_agent) {
             bail!(UserError("No agent pane is configured.".to_owned()));

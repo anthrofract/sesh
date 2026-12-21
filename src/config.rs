@@ -12,6 +12,7 @@ pub struct Config {
     pub tasks_dir: PathBuf,
     pub repo_roots: Vec<PathBuf>,
     pub windows: Vec<Window>,
+    repo_windows: Option<Vec<Window>>,
     /// The shell to start in each Tern or rex pane.
     pub shell: Option<String>,
     /// How often the TUI refreshes automatically, parsed from `refresh_ms`. `0` disables it.
@@ -27,6 +28,7 @@ impl Default for Config {
             windows: vec![Window {
                 panes: vec![Pane::Shell { command: None }],
             }],
+            repo_windows: None,
             shell: None,
             refresh_interval: Some(Duration::from_millis(2250)),
         }
@@ -40,7 +42,7 @@ pub struct Window {
     pub panes: Vec<Pane>,
 }
 
-/// Without a command, a shell pane is a plain shell.
+/// Without a command or prompt, either pane starts a plain shell.
 #[derive(Debug, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Pane {
@@ -59,8 +61,8 @@ impl Pane {
 pub struct AgentPane {
     /// Foreground process name identifying the agent, even in a different pane
     pub process: String,
-    pub command: String,
-    /// Replaces `command` when starting with a prompt, which is in `$SESH_PROMPT`.
+    pub command: Option<String>,
+    /// Runs when starting with a prompt, which is in `$SESH_PROMPT`.
     pub prompt_command: String,
 }
 
@@ -82,17 +84,24 @@ impl Config {
         for root in &mut config.repo_roots {
             *root = expand_path("repo_root", root, home)?;
         }
-        validate_windows(&config.windows)?;
+        validate_windows("windows", &config.windows)?;
+        if let Some(windows) = &config.repo_windows {
+            validate_windows("repo_windows", windows)?;
+        }
         Ok(config)
+    }
+
+    pub fn repo_windows(&self) -> &[Window] {
+        self.repo_windows.as_deref().unwrap_or(&self.windows)
     }
 }
 
-fn validate_windows(windows: &[Window]) -> Result<()> {
+fn validate_windows(key: &str, windows: &[Window]) -> Result<()> {
     if windows.is_empty() {
-        bail!("windows must not be empty");
+        bail!("{key} must not be empty");
     }
     if windows.iter().any(|window| window.panes.is_empty()) {
-        bail!("every window in windows needs at least one pane");
+        bail!("every window in {key} needs at least one pane");
     }
     let mut has_agent = false;
     for pane in windows.iter().flat_map(|window| &window.panes) {
@@ -100,10 +109,10 @@ fn validate_windows(windows: &[Window]) -> Result<()> {
             continue;
         };
         if has_agent {
-            bail!("at most one pane in windows can be the agent");
+            bail!("at most one pane in {key} can be the agent");
         }
         if agent.process.trim().is_empty() {
-            bail!("agent process in windows must not be empty");
+            bail!("agent process in {key} must not be empty");
         }
         has_agent = true;
     }
@@ -176,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn loads_task_windows() {
+    fn repo_sessions_use_task_windows_by_default() {
         let config = Config::parse(
             r#"
             windows = [
@@ -191,25 +200,62 @@ mod tests {
             config.windows[0].panes.as_slice(),
             [Pane::Shell { command: Some(cmd) }, Pane::Shell { command: None }] if cmd == "nvim"
         ));
-        assert!(config.windows[1].panes[0].is_agent());
+        assert!(config.repo_windows()[1].panes[0].is_agent());
+    }
+
+    #[test]
+    fn repo_agent_can_start_as_a_shell() {
+        let config = Config::parse(
+            r#"
+            [[windows]]
+            panes = [{ agent = { process = "omp", command = "omp --continue", prompt_command = "omp" } }]
+            [[repo_windows]]
+            panes = [{ agent = { process = "omp", prompt_command = "omp $SESH_PROMPT" } }]
+            "#,
+            Path::new("/home/me"),
+        )
+        .unwrap();
+        let task = &config.windows[0].panes[0];
+        let repo = &config.repo_windows()[0].panes[0];
+        let (Pane::Agent { agent: task }, Pane::Agent { agent: repo }) = (task, repo) else {
+            panic!("expected both layouts to have an agent");
+        };
+        assert_eq!(task.command.as_deref(), Some("omp --continue"));
+        assert_eq!(repo.command, None);
+        assert_eq!(repo.process, "omp");
+        assert_eq!(repo.prompt_command, "omp $SESH_PROMPT");
     }
 
     #[test]
     fn rejects_invalid_layouts() {
-        let agent = r#"{ agent = { process = "omp", command = "omp", prompt_command = "omp" } }"#;
-        let invalid = [
-            "windows = []".to_owned(),
-            "windows = [{ panes = [] }]".to_owned(),
-            format!("windows = [{{ panes = [{agent}, {agent}] }}]"),
-            format!("windows = [{{ panes = [{agent}] }}, {{ panes = [{agent}] }}]"),
-            r#"windows = [{ panes = [{ agent = { process = " ", command = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
-            r#"windows = [{ panes = [{ agent = { process = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
-            r#"windows = [{ panes = [{ command = "nvim", agent = { process = "omp", command = "omp", prompt_command = "omp" } }] }]"#.to_owned(),
-            r#"windows = [{ panes = [{ comand = "nvim" }] }]"#.to_owned(),
-        ];
-        for text in invalid {
+        let agent = r#"{ agent = { process = "omp", prompt_command = "omp" } }"#;
+        for layout in [
+            "[]",
+            "[{ panes = [] }]",
+            &format!("[{{ panes = [{agent}, {agent}] }}]"),
+            &format!("[{{ panes = [{agent}] }}, {{ panes = [{agent}] }}]"),
+            r#"[{ panes = [{ agent = { process = " ", prompt_command = "omp" } }] }]"#,
+        ] {
+            for key in ["windows", "repo_windows"] {
+                let text = format!("{key} = {layout}");
+                let err = Config::parse(&text, Path::new("/home/me")).unwrap_err();
+                assert!(
+                    err.to_string().split_whitespace().any(|word| word == key),
+                    "{text}: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_panes() {
+        for text in [
+            r#"windows = [{ panes = [{ agent = { process = "omp", command = "omp" } }] }]"#,
+            r#"windows = [{ panes = [{ command = "nvim", agent = { process = "omp", command = "omp", prompt_command = "omp" } }] }]"#,
+            r#"windows = [{ panes = [{ comand = "nvim" }] }]"#,
+        ] {
             assert!(
-                Config::parse(&text, Path::new("/home/me")).is_err(),
+                Config::parse(text, Path::new("/home/me")).is_err(),
                 "{text}"
             );
         }

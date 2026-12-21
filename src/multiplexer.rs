@@ -163,14 +163,21 @@ impl Multiplexer {
 
     pub fn sessions<'a>(
         &self,
-        ids: impl IntoIterator<Item = &'a str>,
-        windows: &[Window],
+        tasks: impl Iterator<Item = &'a str>,
+        repos: impl Iterator<Item = &'a str>,
+        task_windows: &[Window],
+        repo_windows: &[Window],
     ) -> Result<Sessions> {
-        let agent = configured_agent(windows);
-        let window = agent.map(|agent| agent.window);
+        let task_agent = configured_agent(task_windows);
+        let repo_agent = configured_agent(repo_windows);
+        let windows: &[usize] = match (task_agent, repo_agent) {
+            (Some(task), Some(repo)) if task.window != repo.window => &[task.window, repo.window],
+            (Some(agent), _) | (_, Some(agent)) => &[agent.window],
+            (None, None) => &[],
+        };
         let mut raw_current = None;
         let mut sessions = HashMap::new();
-        for raw in self.0.list(window.as_slice())? {
+        for raw in self.0.list(windows)? {
             if raw.current {
                 raw_current = Some(raw.name.clone());
             }
@@ -178,7 +185,10 @@ impl Multiplexer {
         }
         let mut current = None;
         let mut running = HashMap::new();
-        for id in ids {
+        let ids = tasks
+            .map(|id| (id, task_agent))
+            .chain(repos.map(|id| (id, repo_agent)));
+        for (id, agent) in ids {
             let name = session_name(id);
             if raw_current.as_deref() == Some(name.as_str()) {
                 current = Some(id.to_owned());
@@ -206,7 +216,7 @@ impl Multiplexer {
 fn command<'a>(pane: &'a Pane, prompt: Option<&str>) -> Option<&'a str> {
     match (pane, prompt) {
         (Pane::Shell { command }, _) => command.as_deref(),
-        (Pane::Agent { agent }, None) => Some(&agent.command),
+        (Pane::Agent { agent }, None) => agent.command.as_deref(),
         (Pane::Agent { agent }, Some(_)) => Some(&agent.prompt_command),
     }
 }
