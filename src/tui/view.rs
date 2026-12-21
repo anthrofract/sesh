@@ -1,5 +1,5 @@
 use super::{
-    Entry, Group, Input, Model, Panel, Row, Scroll,
+    Entry, Group, Heading, Input, Model, Panel, Row, Scroll,
     command_tree::HelpGroup,
     picker::{Match, Picker},
 };
@@ -20,7 +20,7 @@ const HELP_COLUMN_GAP: usize = 4;
 
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-/// The list stays visible while the action worker borrows the projects
+/// The list stays visible while the action worker borrows Sesh
 pub(super) struct Screen {
     header: Line<'static>,
     list: List<'static>,
@@ -341,25 +341,11 @@ fn header(model: &Model) -> Line<'static> {
 }
 
 fn lines(model: &Model) -> Vec<Line<'static>> {
-    let width = model
-        .sesh
-        .projects()
-        .list()
-        .iter()
-        .flat_map(|project| {
-            project
-                .workspaces()
-                .iter()
-                .map(|workspace| project.workspace_id(workspace))
-        })
-        .filter(|id| model.running.contains_key(id))
-        .map(|id| id.chars().count())
-        .max()
-        .unwrap_or(0);
-    model
-        .rows
-        .iter()
-        .map(|row| match row {
+    let mut width = 0;
+    let mut titles = Vec::new();
+    let mut lines = Vec::with_capacity(model.rows.len());
+    for row in &model.rows {
+        let line = match row {
             Row::Group(group) => {
                 let label = match group {
                     Group::Active => "Active",
@@ -368,42 +354,63 @@ fn lines(model: &Model) -> Vec<Line<'static>> {
                 let folded = model.folded_groups.contains(group);
                 Line::from(vec![arrow(folded), " ".into(), label.yellow()])
             }
-            Row::Project(name) => {
-                let path = tilde(model.project(name).path(), &model.home);
-                let folded = model.folded.contains(name);
-                let (dir, base) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
-                Line::from(vec![
-                    "  ".into(),
-                    arrow(folded),
-                    " ".into(),
-                    dir.to_owned().light_blue(),
-                    base.to_owned().light_blue().bold(),
-                ])
+            Row::Heading(heading) => {
+                let folded = model.folded.contains(heading);
+                let mut spans = vec!["  ".into(), arrow(folded), " ".into()];
+                match heading {
+                    Heading::NoRepo => spans.push("No repo".light_blue().bold()),
+                    Heading::Repo(name) => {
+                        let path = tilde(model.repo(name).path(), &model.home);
+                        let (dir, base) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
+                        spans.extend([
+                            dir.to_owned().light_blue(),
+                            base.to_owned().light_blue().bold(),
+                        ]);
+                    }
+                }
+                Line::from(spans)
             }
-            Row::Workspace { project, workspace } => {
-                let id = model.project(project).workspace_id(workspace);
-                let current = id == model.session;
+            Row::Task { heading, task } => {
+                let current = task == &model.session;
+                let session = model.running.get(task);
                 let dot = if current {
                     "●".blue()
-                } else if model.running.contains_key(&id) {
+                } else if session.is_some() {
                     "●".light_green()
                 } else {
                     "○".into()
                 };
-                let title = model
-                    .running
-                    .get(&id)
-                    .and_then(|session| session.title.clone());
-                let label = format!("{id:width$}");
-                let label = if current { label.bold() } else { label.into() };
-                let mut spans = vec!["      ".into(), dot, " ".into(), label];
-                if let Some(title) = title {
-                    spans.extend(["  ".into(), title.magenta()]);
+                let others = model.other_repos(heading, task);
+                let suffix = (!others.is_empty()).then(|| format!(" (+{})", others.join(", ")));
+                if let Some(session) = session {
+                    let len =
+                        task.chars().count() + suffix.as_ref().map_or(0, |s| s.chars().count());
+                    width = width.max(len);
+                    if let Some(title) = &session.title {
+                        titles.push((lines.len(), len, title));
+                    }
+                }
+                let mut spans = vec!["      ".into(), dot, " ".into()];
+                spans.push(if current {
+                    task.clone().bold()
+                } else {
+                    task.clone().into()
+                });
+                if let Some(suffix) = suffix {
+                    let suffix = suffix.dark_gray();
+                    spans.push(if current { suffix.bold() } else { suffix });
                 }
                 Line::from(spans)
             }
-        })
-        .collect()
+        };
+        lines.push(line);
+    }
+    for (index, len, title) in titles {
+        lines[index]
+            .spans
+            .extend([" ".repeat(width - len + 2).into(), title.clone().magenta()]);
+    }
+    lines
 }
 
 fn arrow(folded: bool) -> Span<'static> {

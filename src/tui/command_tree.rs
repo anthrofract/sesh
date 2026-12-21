@@ -31,6 +31,7 @@ impl CommandTree {
             root: Node::default(),
         };
         let clone = KeyCode::Char('C');
+        let c = KeyCode::Char('c');
         let d = KeyCode::Char('d');
         let f = KeyCode::Char('f');
         let n = KeyCode::Char('n');
@@ -46,14 +47,33 @@ impl CommandTree {
         tree.bind(
             "Clone",
             "Repo with custom name",
-            &[clone, KeyCode::Char('c')],
+            &[clone, c],
             Some(Message::Clone { named: true }),
         );
+        tree.bind("Commands", "Checkout", &[c], None);
+        tree.bind(
+            "Checkout",
+            "Repo on trunk",
+            &[c, c],
+            Some(Message::Checkout { on_target: false }),
+        );
+        tree.bind(
+            "Checkout",
+            "Repo on target",
+            &[c, clone],
+            Some(Message::Checkout { on_target: true }),
+        );
         tree.bind("Commands", "Delete", &[d], None);
-        tree.bind("Delete", "Sessions", &[d, d], Some(Message::DeleteSession));
+        tree.bind("Delete", "Session", &[d, d], Some(Message::DeleteSession));
         tree.bind(
             "Delete",
-            "Sessions and workspaces",
+            "Drop repo from task",
+            &[d, KeyCode::Char('r')],
+            Some(Message::DropRepo),
+        );
+        tree.bind(
+            "Delete",
+            "Task or repo",
             &[d, KeyCode::Char('D')],
             Some(Message::Delete),
         );
@@ -62,7 +82,7 @@ impl CommandTree {
         tree.bind("Commands", "New", &[n], None);
         tree.bind(
             "New",
-            "Random named workspace",
+            "Random named task",
             &[n, n],
             Some(Message::New {
                 named: false,
@@ -71,7 +91,7 @@ impl CommandTree {
         );
         tree.bind(
             "New",
-            "Random named workspace on target",
+            "Random named task on target",
             &[n, KeyCode::Char('N')],
             Some(Message::New {
                 named: false,
@@ -80,8 +100,8 @@ impl CommandTree {
         );
         tree.bind(
             "New",
-            "Custom named workspace",
-            &[n, KeyCode::Char('c')],
+            "Custom named task",
+            &[n, c],
             Some(Message::New {
                 named: true,
                 on_target: false,
@@ -89,12 +109,24 @@ impl CommandTree {
         );
         tree.bind(
             "New",
-            "Custom named workspace on target",
-            &[n, KeyCode::Char('C')],
+            "Custom named task on target",
+            &[n, clone],
             Some(Message::New {
                 named: true,
                 on_target: true,
             }),
+        );
+        tree.bind(
+            "New",
+            "Random named empty task",
+            &[n, KeyCode::Char('e')],
+            Some(Message::NewEmpty { named: false }),
+        );
+        tree.bind(
+            "New",
+            "Custom named empty task",
+            &[n, KeyCode::Char('E')],
+            Some(Message::NewEmpty { named: true }),
         );
         tree.bind(
             "Commands",

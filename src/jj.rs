@@ -6,25 +6,33 @@ use ansi_to_tui::IntoText;
 use anyhow::Result;
 use std::{fs, path::Path, process::Command, time::SystemTime};
 
+pub const DEFAULT_REVISION: &str = "trunk()";
+
 const TARGET_REVSET: &str =
     "present(@) | ancestors(immutable_heads().., 32) | bookmarks() | remote_bookmarks() | root()";
 
-pub fn is_workspace(dir: &Path) -> bool {
-    dir.join(".jj").is_dir()
+pub fn is_repo(dir: &Path) -> bool {
+    dir.join(".jj").join("repo").is_dir()
 }
 
-/// `repo` is any workspace of the repo.
+pub fn is_secondary_workspace(dir: &Path) -> bool {
+    dir.join(".jj").join("repo").is_file()
+}
+
 pub fn add_workspace(
     runner: &Runner,
     repo: &Path,
     dir: &Path,
+    name: &str,
     revision: Option<&str>,
 ) -> Result<()> {
     let mut command = jj(runner, Some(repo));
-    command.args(["workspace", "add"]);
-    if let Some(revision) = revision {
-        command.args(["-r", revision]);
-    }
+    command.args([
+        "workspace",
+        "add",
+        &format!("--name={name}"),
+        &format!("--revision={}", revision.unwrap_or(DEFAULT_REVISION)),
+    ]);
     if let Err(err) = runner.run(command.arg(dir)) {
         if !is_stale_workspace(&err) {
             return Err(err);
@@ -50,6 +58,7 @@ pub fn forget_workspace(runner: &Runner, repo: &Path, name: &str) -> Result<()> 
         "--ignore-working-copy",
         "workspace",
         "forget",
+        "--",
         name,
     ]))?;
     Ok(())
@@ -96,10 +105,9 @@ pub fn revision_targets(repo: &Path) -> Result<Vec<String>> {
     Ok(targets)
 }
 
-/// When jj last recorded an operation, from when it last replaced the op heads of the repo in
-/// `default_workspace`.
-pub fn last_operation(default_workspace: &Path) -> Option<SystemTime> {
-    fs::metadata(default_workspace.join(".jj/repo/op_heads/heads"))
+/// When jj last replaced the op heads of `repo`
+pub fn last_operation(repo: &Path) -> Option<SystemTime> {
+    fs::metadata(repo.join(".jj/repo/op_heads/heads"))
         .and_then(|metadata| metadata.modified())
         .ok()
 }
@@ -128,15 +136,15 @@ mod tests {
         let child = root.path().join("child");
         let destination = root.path().join("destination");
         query(Command::new("jj").args(["git", "init"]).arg(&parent))?;
-        let add = |repo: &Path, dir: &Path| {
+        let add = |repo: &Path, dir: &Path, name: &str| {
             Runner::with_progress(
-                |runner| add_workspace(runner, repo, dir, Some("@")),
+                |runner| add_workspace(runner, repo, dir, name, Some("@")),
                 Duration::from_millis(80),
                 |_| Ok(()),
             )
         };
 
-        let (commands, result) = add(&parent, &child);
+        let (commands, result) = add(&parent, &child, "child");
         result?;
         assert_eq!(commands.len(), 1);
 
@@ -148,7 +156,7 @@ mod tests {
                 .arg(&parent)
                 .args(["util", "snapshot"]),
         )?;
-        let (commands, result) = add(&child, &destination);
+        let (commands, result) = add(&child, &destination, "destination");
         result?;
         assert_eq!(commands.len(), 3);
         assert!(commands[1].command.ends_with("workspace update-stale"));

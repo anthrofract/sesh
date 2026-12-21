@@ -1,4 +1,4 @@
-//! The multiplexer that runs each workspace's session.
+//! The multiplexer that runs each task's session
 
 mod rex;
 mod tern;
@@ -8,9 +8,9 @@ use crate::{
     command::Runner,
     config::{Pane, Window},
     error::UserError,
-    project::{Project, Projects},
+    task::{Task, Tasks},
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use rex::Rex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -131,42 +131,35 @@ impl Multiplexer {
         }
     }
 
-    /// Creates the session if it isn't running, then switches to it.
-    pub fn open(
-        &self,
-        runner: &Runner,
-        project: &Project,
-        workspace: &str,
-        windows: &[Window],
-    ) -> Result<()> {
-        let name = name(project, workspace);
+    /// Creates the session if it isn't running, then switches to it
+    pub fn open(&self, runner: &Runner, task: &Task, windows: &[Window]) -> Result<()> {
+        let name = name(task);
         if !self.0.exists(&name)? {
-            let dir = project.workspace_path(workspace)?;
-            self.0.create(runner, &name, &dir, windows, None)?;
+            self.0.create(runner, &name, task.path(), windows, None)?;
         }
         self.0.switch(runner, &name)
     }
 
-    /// Creates the session in the background, giving the agent `prompt`.
+    /// Creates the session in the background, giving the agent `prompt`
     pub fn start(
         &self,
         runner: &Runner,
-        project: &Project,
-        workspace: &str,
+        task: &Task,
         windows: &[Window],
         prompt: Option<&str>,
     ) -> Result<()> {
-        let name = name(project, workspace);
+        let name = name(task);
         if self.0.exists(&name)? {
-            let id = project.workspace_id(workspace);
-            bail!(UserError(format!("Session '{id}' is already running.")));
+            bail!(UserError(format!(
+                "Session '{}' is already running.",
+                task.id()
+            )));
         }
-        let dir = project.workspace_path(workspace)?;
-        self.0.create(runner, &name, &dir, windows, prompt)
+        self.0.create(runner, &name, task.path(), windows, prompt)
     }
 
-    pub fn close(&self, runner: &Runner, project: &Project, workspace: &str) -> Result<bool> {
-        let name = name(project, workspace);
+    pub fn close(&self, runner: &Runner, task: &Task) -> Result<bool> {
+        let name = name(task);
         let running = self.0.exists(&name)?;
         if running {
             self.0.kill(runner, &name)?;
@@ -174,60 +167,28 @@ impl Multiplexer {
         Ok(running)
     }
 
-    /// Closes the session sesh runs in last, so the others still close.
-    pub fn close_all(&self, runner: &Runner, project: &Project) -> Result<()> {
-        let current = self
-            .0
-            .list(&[])?
-            .into_iter()
-            .find(|session| session.current)
-            .map(|session| session.name);
-        let (current, others): (Vec<_>, Vec<_>) = project
-            .workspaces()
-            .iter()
-            .partition(|workspace| current.as_deref() == Some(name(project, workspace).as_str()));
-        for workspace in others.into_iter().chain(current) {
-            self.close(runner, project, workspace)?;
-        }
-        Ok(())
-    }
-
-    pub fn sessions(
-        &self,
-        projects: &Projects,
-        repo_windows: &[Window],
-        dir_windows: &[Window],
-    ) -> Result<Sessions> {
-        let repo = configured_agent(repo_windows);
-        let dir = configured_agent(dir_windows);
-        let mut windows: Vec<_> = [repo, dir]
-            .into_iter()
-            .flatten()
-            .map(|a| a.window)
-            .collect();
-        windows.dedup();
+    pub fn sessions(&self, tasks: &Tasks, windows: &[Window]) -> Result<Sessions> {
+        let agent = configured_agent(windows);
+        let window = agent.map(|agent| agent.window);
         let mut current = String::new();
         let mut sessions = HashMap::new();
-        for raw in self.0.list(&windows)? {
+        for raw in self.0.list(window.as_slice())? {
             if raw.current {
-                current = workspace_id(projects, &raw.name);
+                current = task_id(tasks, &raw.name);
             }
             sessions.insert(raw.name, (raw.panes, raw.last_attached));
         }
         let mut running = HashMap::new();
-        for project in projects.list() {
-            let agent = if project.is_repo() { repo } else { dir };
-            for workspace in project.workspaces() {
-                if let Some((panes, last_attached)) = sessions.remove(&name(project, workspace)) {
-                    let title = agent.and_then(|agent| agent.title(panes));
-                    running.insert(
-                        project.workspace_id(workspace),
-                        Session {
-                            title,
-                            last_attached,
-                        },
-                    );
-                }
+        for task in tasks.list() {
+            if let Some((panes, last_attached)) = sessions.remove(&name(task)) {
+                let title = agent.and_then(|agent| agent.title(panes));
+                running.insert(
+                    task.id().to_owned(),
+                    Session {
+                        title,
+                        last_attached,
+                    },
+                );
             }
         }
         Ok(Sessions { running, current })
@@ -250,7 +211,7 @@ fn focus<'a>(panes: &'a [(String, &Pane)]) -> Result<&'a str> {
         .find(|(_, pane)| pane.is_agent())
         .or(panes.last())
         .map(|(id, _)| id.as_str())
-        .context("the layout has no panes")
+        .ok_or_else(|| UserError("The layout has no panes.".to_owned()).into())
 }
 
 fn configured_agent(windows: &[Window]) -> Option<Agent<'_>> {
@@ -269,8 +230,7 @@ fn configured_agent(windows: &[Window]) -> Option<Agent<'_>> {
 
 pub struct Sessions {
     pub running: HashMap<String, Session>,
-    /// The workspace id of the session sesh runs in, or the multiplexer's name for it if it
-    /// belongs to no workspace. Empty outside a multiplexer.
+    /// The current task id, or the session name if unrelated to a task. Empty outside a multiplexer.
     pub current: String,
 }
 
@@ -281,23 +241,18 @@ pub struct Session {
     pub last_attached: u64,
 }
 
-/// The id of the workspace whose session is named `session`, or else `session`.
-fn workspace_id(projects: &Projects, session: &str) -> String {
-    let workspace = projects.list().iter().find_map(|project| {
-        project
-            .workspaces()
-            .iter()
-            .find(|workspace| name(project, workspace) == session)
-            .map(|workspace| project.workspace_id(workspace))
-    });
-    workspace.unwrap_or_else(|| session.to_owned())
+fn task_id(tasks: &Tasks, session: &str) -> String {
+    tasks
+        .list()
+        .iter()
+        .find(|task| name(task) == session)
+        .map_or(session, Task::id)
+        .to_owned()
 }
 
-/// `<project>/<workspace>`, with `_` replacing `.`, `:` and `$`, which tmux can't target.
-fn name(project: &Project, workspace: &str) -> String {
-    project
-        .workspace_id(workspace)
-        .replace(['.', ':', '$'], "_")
+/// Replace characters tmux can't target
+fn name(task: &Task) -> String {
+    task.id().replace(['.', ':', '$'], "_")
 }
 
 #[cfg(test)]
