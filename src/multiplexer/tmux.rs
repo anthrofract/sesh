@@ -1,6 +1,6 @@
 use super::{Backend, PROMPT_VARIABLE, RawPane, RawSession, command, focus};
 use crate::{
-    command::{Runner, output},
+    command::{Runner, checked_stdout, output},
     config::{Pane, Window},
 };
 use anyhow::{Context, Result};
@@ -86,12 +86,24 @@ impl Backend for Tmux {
         Ok(())
     }
 
-    /// Asks tmux once, since the TUI does this on every refresh. Without a tmux server,
-    /// `list-panes` fails and prints nothing, so there are no sessions.
+    /// Asks tmux once, since the TUI does this on every refresh.
     fn list(&self, windows: &[usize]) -> Result<Vec<RawSession>> {
         let format = "#{session_id}\t#{session_name}\t#{session_last_attached}\t#{window_id}\t#{pane_current_command}\t#{pane_title}";
-        let output = output(Command::new("tmux").args(["list-panes", "-a", "-F", format]))?;
-        let output = String::from_utf8_lossy(&output.stdout);
+        let mut command = Command::new("tmux");
+        command.args(["list-panes", "-a", "-F", format]);
+        let output = output(&mut command)?;
+        // Outside tmux there may be no server yet. Inside, a failed listing must
+        // never be mistaken for an unmanaged session.
+        if !output.status.success() && !inside() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            if error.starts_with("no server running on ")
+                || (error.starts_with("error connecting to ")
+                    && error.trim_end().ends_with("(No such file or directory)"))
+            {
+                return Ok(Vec::new());
+            }
+        }
+        let output = checked_stdout(&command, output)?;
         let current = current_id();
         let mut sessions = HashMap::<&str, RawSession>::new();
         // Count windows in layout order, independent of tmux's base index and gaps

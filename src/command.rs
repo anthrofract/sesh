@@ -108,7 +108,7 @@ pub fn query(command: &mut Command) -> Result<String> {
     checked_stdout(command, output)
 }
 
-fn checked_stdout(command: &Command, output: Output) -> Result<String> {
+pub(crate) fn checked_stdout(command: &Command, output: Output) -> Result<String> {
     if !output.status.success() {
         bail!(UserError(format!(
             "{}: {}",

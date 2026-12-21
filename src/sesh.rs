@@ -2,7 +2,7 @@
 
 use crate::{
     command::Runner,
-    config::{Config, Pane},
+    config::{Config, Pane, Window},
     error::UserError,
     multiplexer::{self, Multiplexer, Sessions},
     repo::{Repo, Repos, repo_name},
@@ -68,9 +68,11 @@ impl RepoInfo {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(untagged)]
+#[serde(tag = "type")]
 pub enum SessionInfo {
+    #[serde(rename = "task")]
     Task(TaskInfo),
+    #[serde(rename = "default")]
     Repo(RepoInfo),
 }
 
@@ -79,15 +81,15 @@ enum SessionTarget<'a> {
     Repo(&'a Repo),
 }
 
-impl<'a> SessionTarget<'a> {
-    fn name(&self) -> &'a str {
+impl SessionTarget<'_> {
+    fn info(self, running: bool) -> SessionInfo {
         match self {
-            Self::Task(task) => task.id(),
-            Self::Repo(repo) => repo.name(),
+            Self::Task(task) => SessionInfo::Task(TaskInfo::new(task, running)),
+            Self::Repo(repo) => SessionInfo::Repo(RepoInfo::new(repo, running)),
         }
     }
 
-    fn path(&self) -> &'a Path {
+    fn path(&self) -> &Path {
         match self {
             Self::Task(task) => task.path(),
             Self::Repo(repo) => repo.path(),
@@ -131,7 +133,7 @@ impl Sesh {
     }
 
     pub fn list(&self) -> Result<Vec<TaskInfo>> {
-        let running = self.sessions()?.running;
+        let running = self.sessions_with_panes(&[])?.running;
         Ok(self
             .tasks
             .list()
@@ -140,14 +142,13 @@ impl Sesh {
             .collect())
     }
 
-    pub fn show(&self, task: Option<&str>) -> Result<TaskInfo> {
-        let (id, running) = self.resolve_task(task)?;
-        let running = self.is_running(&id, running)?;
-        Ok(TaskInfo::new(self.tasks.get(&id)?, running))
+    pub fn show(&self, name: Option<&str>) -> Result<SessionInfo> {
+        let (name, running) = self.resolve_name(name)?;
+        Ok(self.resolve_session(&name)?.info(running))
     }
 
     pub fn list_repos(&self) -> Result<Vec<RepoInfo>> {
-        let running = self.sessions()?.running;
+        let running = self.sessions_with_panes(&[])?.running;
         let mut repos: Vec<_> = self
             .repos
             .list()
@@ -159,13 +160,12 @@ impl Sesh {
     }
 
     pub fn sessions(&self) -> Result<Sessions> {
-        let ids = self
-            .tasks
-            .list()
-            .iter()
-            .map(Task::id)
-            .chain(self.repos.list().iter().map(Repo::name));
-        self.multiplexer.sessions(ids, &self.config.windows)
+        self.sessions_with_panes(&self.config.windows)
+    }
+
+    fn sessions_with_panes(&self, windows: &[Window]) -> Result<Sessions> {
+        let ids = session_entries(&self.tasks, &self.repos).map(|(_, name)| name);
+        self.multiplexer.sessions(ids, windows)
     }
 
     fn resolve_session(&self, name: &str) -> Result<SessionTarget<'_>> {
@@ -184,43 +184,34 @@ impl Sesh {
             .find(|(_, existing)| multiplexer::session_name(existing) == session)
     }
 
-    fn resolve_task(&self, explicit: Option<&str>) -> Result<(String, Option<bool>)> {
-        if let Some(id) = explicit {
-            if self.repos.get(id).is_ok() {
-                bail!(UserError(format!(
-                    "'{id}' is a repo default workspace, not a task."
-                )));
+    fn resolve_name(&self, explicit: Option<&str>) -> Result<(String, bool)> {
+        let sessions = self.sessions_with_panes(&[])?;
+        let name = match explicit {
+            Some(name) => name.to_owned(),
+            None if sessions.current_managed => sessions.current,
+            None => {
+                let cwd = env::current_dir()?;
+                let id = self.tasks.task_for_dir(&cwd).ok_or_else(|| {
+                    UserError(
+                        "No name specified and not in a managed session or task directory."
+                            .to_owned(),
+                    )
+                })?;
+                id.to_owned()
             }
-            self.tasks.get(id)?;
-            return Ok((id.to_owned(), None));
-        }
-        if let Some(id) = env::current_dir()
-            .ok()
-            .and_then(|cwd| self.tasks.task_for_dir(&cwd).map(str::to_owned))
-        {
-            return Ok((id, None));
-        }
-        if let Ok(sessions) = self.sessions() {
-            if self.tasks.get(&sessions.current).is_ok() {
-                return Ok((sessions.current, Some(true)));
-            }
-            if self.repos.get(&sessions.current).is_ok() {
-                bail!(UserError(format!(
-                    "Inside repo '{}' default session, not a task.",
-                    sessions.current
-                )));
-            }
-        }
-        bail!(UserError(
-            "No task specified and not inside a task.".to_owned()
-        ));
+        };
+        let running = sessions.running.contains_key(&name);
+        Ok((name, running))
     }
 
-    fn is_running(&self, id: &str, running: Option<bool>) -> Result<bool> {
-        match running {
-            Some(running) => Ok(running),
-            None => Ok(self.sessions()?.running.contains_key(id)),
+    fn resolve_task(&self, explicit: Option<&str>) -> Result<(String, bool)> {
+        let (id, running) = self.resolve_name(explicit)?;
+        if self.repos.get(&id).is_ok() {
+            bail!(UserError(format!(
+                "'{id}' is a repo default session, not a task. Specify a task with --task."
+            )));
         }
+        Ok((id, running))
     }
 
     pub fn new_task(
@@ -279,7 +270,6 @@ impl Sesh {
         revision: Option<&str>,
     ) -> Result<TaskInfo> {
         let (id, running) = self.resolve_task(task)?;
-        let running = self.is_running(&id, running)?;
         let repo = self.repos.get(repo)?;
         let task = self.tasks.checkout(runner, &id, repo, revision)?;
         Ok(TaskInfo::new(task, running))
@@ -292,7 +282,6 @@ impl Sesh {
         repo: &str,
     ) -> Result<TaskInfo> {
         let (id, running) = self.resolve_task(task)?;
-        let running = self.is_running(&id, running)?;
         let task = self.tasks.drop_checkout(runner, &id, repo)?;
         Ok(TaskInfo::new(task, running))
     }
@@ -300,7 +289,7 @@ impl Sesh {
     pub fn open(&self, runner: &Runner, name: &str) -> Result<()> {
         let target = self.resolve_session(name)?;
         self.multiplexer
-            .open(runner, target.name(), target.path(), &self.config.windows)
+            .open(runner, name, target.path(), &self.config.windows)
     }
 
     pub fn start(&self, runner: &Runner, name: &str, prompt: Option<&str>) -> Result<SessionInfo> {
@@ -311,11 +300,8 @@ impl Sesh {
             bail!(UserError("No agent pane is configured.".to_owned()));
         }
         self.multiplexer
-            .start(runner, target.name(), target.path(), windows, prompt)?;
-        Ok(match target {
-            SessionTarget::Task(task) => SessionInfo::Task(TaskInfo::new(task, true)),
-            SessionTarget::Repo(repo) => SessionInfo::Repo(RepoInfo::new(repo, true)),
-        })
+            .start(runner, name, target.path(), windows, prompt)?;
+        Ok(target.info(true))
     }
 
     /// Close the session last so deleting the task sesh runs in still completes
@@ -332,8 +318,8 @@ impl Sesh {
     }
 
     pub fn delete_session(&self, runner: &Runner, name: &str) -> Result<bool> {
-        let target = self.resolve_session(name)?;
-        self.multiplexer.close(runner, target.name())
+        self.resolve_session(name)?;
+        self.multiplexer.close(runner, name)
     }
 
     pub fn clone_repo(

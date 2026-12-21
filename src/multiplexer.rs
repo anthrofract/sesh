@@ -199,6 +199,7 @@ impl Multiplexer {
         }
         Ok(Sessions {
             running,
+            current_managed: current.is_some(),
             current: current.or(raw_current).unwrap_or_default(),
         })
     }
@@ -241,6 +242,8 @@ pub struct Sessions {
     pub running: HashMap<String, Session>,
     /// The current task or repo name, or the raw session name if unrelated. Empty outside a multiplexer.
     pub current: String,
+    /// Only a match against the multiplexer's normalized session name identifies a managed session.
+    pub current_managed: bool,
 }
 
 pub struct Session {

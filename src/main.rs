@@ -40,10 +40,10 @@ enum Command {
 enum CliCommand {
     /// List tasks
     Ls,
-    /// Show a task and its checked-out repos
+    /// Show a task or repo default session
     Show {
-        /// Task to show; the current task when omitted
-        task: Option<String>,
+        /// Task or repo name; defaults to the current managed session, then the enclosing task
+        name: Option<String>,
     },
     /// Create a new task
     New {
@@ -59,7 +59,7 @@ enum CliCommand {
     /// Check out a repo into a task
     Checkout {
         repo: String,
-        /// Task to check out into; the current task when omitted
+        /// Target task; defaults to the session's task, or the enclosing task outside managed sessions
         #[arg(long)]
         task: Option<String>,
         /// Revision to check out instead of trunk()
@@ -69,7 +69,7 @@ enum CliCommand {
     /// Remove a checked-out repo from a task
     Drop {
         repo: String,
-        /// Task to remove the checkout from; the current task when omitted
+        /// Target task; defaults to the session's task, or the enclosing task outside managed sessions
         #[arg(long)]
         task: Option<String>,
     },
@@ -124,7 +124,7 @@ fn run_cli(mut sesh: Sesh, command: CliCommand) -> Result<()> {
     let runner = command::Runner::default();
     match command {
         CliCommand::Ls => print_json(&sesh.list()?),
-        CliCommand::Show { task } => print_json(&sesh.show(task.as_deref())?),
+        CliCommand::Show { name } => print_json(&sesh.show(name.as_deref())?),
         CliCommand::New {
             repos,
             name,
