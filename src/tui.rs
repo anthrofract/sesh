@@ -481,6 +481,9 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
         Message::Refresh => model.load(None)?,
         Message::Open => return open(model),
         Message::New { named, checkout } => {
+            if checkout && model.sesh.repos().list().is_empty() {
+                bail!(UserError("No repos available to check out.".to_owned()));
+            }
             if !named {
                 return new_task(model, None, checkout);
             }
@@ -498,7 +501,12 @@ fn update(model: &mut Model, message: Message) -> Result<Option<Message>> {
             return start_session(model, &name, None);
         }
         Message::StartWithPrompt => {
-            let name = model.selected()?.session().to_owned();
+            let name = model.selected()?.session();
+            if model.running.contains_key(name) {
+                bail!(UserError::session_running(name));
+            }
+            model.sesh.check_prompt(name)?;
+            let name = name.to_owned();
             model.ask(Input::new(
                 format!("Prompt for '{name}'"),
                 "",
@@ -645,14 +653,41 @@ fn checkout(model: &mut Model, on_target: bool) -> Result<()> {
         format!("Checkout into '{task}'"),
         candidates,
         move |model, repo| {
-            with_revision(model, repo, on_target, move |model, repo, revision| {
-                model.act(|sesh, runner| sesh.checkout(runner, Some(&task), &repo, revision))?;
-                model.load(Some(&task))?;
-                Ok(None)
-            })
+            if !on_target {
+                return checkout_repo(model, &task, &repo, None);
+            }
+            model.task(&task).available_checkout_path(&repo)?;
+            let candidates = model
+                .sesh
+                .revision_targets(&repo)?
+                .into_iter()
+                .map(|target| Candidate {
+                    display: target.clone(),
+                    value: target,
+                    primary_offset: None,
+                    detail: None,
+                })
+                .collect();
+            model.ask(Input::picker(
+                format!("Revision for '{repo}'"),
+                candidates,
+                move |model, target| checkout_repo(model, &task, &repo, Some(&target)),
+            ));
+            Ok(None)
         },
     ));
     Ok(())
+}
+
+fn checkout_repo(
+    model: &mut Model,
+    task: &str,
+    repo: &str,
+    revision: Option<&str>,
+) -> Result<Option<Message>> {
+    model.act(|sesh, runner| sesh.checkout(runner, Some(task), repo, revision))?;
+    model.load(Some(task))?;
+    Ok(None)
 }
 
 fn drop_repo(model: &mut Model) -> Result<()> {
@@ -687,6 +722,9 @@ fn drop_repo(model: &mut Model) -> Result<()> {
 
 fn ask_clone_url(model: &mut Model, named: bool) {
     model.ask(Input::new("Clone URL".to_owned(), "", move |model, url| {
+        if !named {
+            model.sesh.check_repo_name(repo_name(&url))?;
+        }
         ask_clone_repo_root(model, url, named);
         Ok(None)
     }));
@@ -726,51 +764,26 @@ fn start_session(model: &mut Model, name: &str, prompt: Option<&str>) -> Result<
 }
 
 fn new_task(model: &mut Model, name: Option<String>, checkout: bool) -> Result<Option<Message>> {
-    let create = move |model: &mut Model, repos: &[String]| {
+    let create = |model: &mut Model, name: Option<String>, repos: &[String]| {
         let created =
             model.act(|sesh, runner| sesh.new_task(runner, name.as_deref(), repos, None))?;
         model.load(Some(&created.id))?;
         Ok(None)
     };
     if !checkout {
-        return create(model, &[]);
+        return create(model, name, &[]);
     }
-    if let Ok(Row::Default { name, .. }) = model.selected() {
-        let repo = name.clone();
-        return create(model, &[repo]);
+    if let Ok(Row::Default { name: repo, .. }) = model.selected() {
+        let repo = repo.clone();
+        return create(model, name, &[repo]);
+    }
+    if let Some(id) = &name {
+        model.sesh.check_new_task(id)?;
     }
     model.ask(Input::picker(
         "Checkout repo".to_owned(),
         model.repo_candidates(None),
-        move |model, repo| create(model, &[repo]),
-    ));
-    Ok(None)
-}
-
-fn with_revision(
-    model: &mut Model,
-    repo: String,
-    on_target: bool,
-    action: impl FnOnce(&mut Model, String, Option<&str>) -> Result<Option<Message>> + 'static,
-) -> Result<Option<Message>> {
-    if !on_target {
-        return action(model, repo, None);
-    }
-    let candidates = model
-        .sesh
-        .revision_targets(&repo)?
-        .into_iter()
-        .map(|target| Candidate {
-            display: target.clone(),
-            value: target,
-            primary_offset: None,
-            detail: None,
-        })
-        .collect();
-    model.ask(Input::picker(
-        format!("Revision for '{repo}'"),
-        candidates,
-        move |model, target| action(model, repo, Some(&target)),
+        move |model, repo| create(model, name, &[repo]),
     ));
     Ok(None)
 }

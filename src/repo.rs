@@ -70,6 +70,21 @@ impl Repos {
         })
     }
 
+    pub fn new_repo_index(&self, name: &str) -> Result<usize> {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            bail!(UserError(format!(
+                "Invalid repo name '{name}': it must be a single directory name."
+            )));
+        }
+        match self.repos.binary_search_by(|repo| repo.name().cmp(name)) {
+            Ok(index) => bail!(UserError(format!(
+                "Repo '{name}' already exists in '{}'.",
+                self.repos[index].path.display()
+            ))),
+            Err(index) => Ok(index),
+        }
+    }
+
     pub fn clone_repo(
         &mut self,
         runner: &Runner,
@@ -83,18 +98,7 @@ impl Repos {
             .find(|path| path.file_name() == Some(repo_root.as_ref()))
             .ok_or_else(|| UserError(format!("No repo root named '{repo_root}'.")))?;
         let name = name.unwrap_or_else(|| repo_name(url));
-        if Path::new(name).file_name() != Some(name.as_ref()) {
-            bail!(UserError(format!(
-                "Invalid repo name '{name}': it must be a single directory name."
-            )));
-        }
-        let index = match self.repos.binary_search_by(|repo| repo.name().cmp(name)) {
-            Ok(index) => bail!(UserError(format!(
-                "Repo '{name}' already exists in '{}'.",
-                self.repos[index].path.display()
-            ))),
-            Err(index) => index,
-        };
+        let index = self.new_repo_index(name)?;
         let path = root.join(name);
         if path.try_exists()? {
             bail!(UserError(format!("'{}' already exists.", path.display())));

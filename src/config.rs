@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer};
 use std::{
-    env, fs, io,
+    env, fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -70,16 +70,16 @@ impl Config {
     pub fn load() -> Result<Self> {
         let home = env::home_dir().context("could not determine the home directory")?;
         let path = config_dir(&home).join("sesh").join("config.toml");
-        match fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text, &home)
-                .with_context(|| format!("invalid config {}", path.display())),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Self::parse("", &home),
-            Err(err) => Err(err).with_context(|| format!("failed to read {}", path.display())),
-        }
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        Self::parse(&text, &home).with_context(|| format!("invalid config {}", path.display()))
     }
 
     fn parse(text: &str, home: &Path) -> Result<Self> {
         let mut config: Self = toml::from_str(text)?;
+        if config.repo_roots.is_empty() {
+            bail!("repo_roots must contain at least one path");
+        }
         config.tasks_dir = expand_path("tasks_dir", &config.tasks_dir, home)?;
         for root in &mut config.repo_roots {
             *root = expand_path("repo_root", root, home)?;
@@ -153,9 +153,24 @@ where
 mod tests {
     use super::*;
 
+    fn parse_with_root(text: &str) -> Result<Config> {
+        Config::parse(
+            &format!("repo_roots = [\"~/work\"]\n{text}"),
+            Path::new("/home/me"),
+        )
+    }
+
+    #[test]
+    fn requires_at_least_one_repo_root() {
+        for text in ["", "repo_roots = []"] {
+            let err = Config::parse(text, Path::new("/home/me")).unwrap_err();
+            assert!(err.to_string().contains("repo_roots"), "{err}");
+        }
+    }
+
     #[test]
     fn expands_default_tasks_dir() {
-        let config = Config::parse("", Path::new("/home/me")).unwrap();
+        let config = parse_with_root("").unwrap();
         assert_eq!(config.tasks_dir, Path::new("/home/me/tasks"));
     }
 
@@ -180,20 +195,19 @@ mod tests {
     fn rejects_relative_paths() {
         assert!(Config::parse(r#"repo_roots = ["work"]"#, Path::new("/home/me")).is_err());
         assert!(Config::parse(r#"repo_roots = ["~work"]"#, Path::new("/home/me")).is_err());
-        assert!(Config::parse(r#"tasks_dir = "scratch""#, Path::new("/home/me")).is_err());
-        assert!(Config::parse(r#"tasks_dir = "~scratch""#, Path::new("/home/me")).is_err());
+        assert!(parse_with_root(r#"tasks_dir = "scratch""#).is_err());
+        assert!(parse_with_root(r#"tasks_dir = "~scratch""#).is_err());
     }
 
     #[test]
     fn repo_sessions_use_task_windows_by_default() {
-        let config = Config::parse(
+        let config = parse_with_root(
             r#"
             windows = [
                 { panes = [{ command = "nvim" }, {}] },
                 { panes = [{ agent = { process = "omp", command = "omp", prompt_command = "omp" } }] }
             ]
             "#,
-            Path::new("/home/me"),
         )
         .unwrap();
         assert!(matches!(
@@ -205,14 +219,13 @@ mod tests {
 
     #[test]
     fn repo_agent_can_start_as_a_shell() {
-        let config = Config::parse(
+        let config = parse_with_root(
             r#"
             [[windows]]
             panes = [{ agent = { process = "omp", command = "omp --continue", prompt_command = "omp" } }]
             [[repo_windows]]
             panes = [{ agent = { process = "omp", prompt_command = "omp $SESH_PROMPT" } }]
             "#,
-            Path::new("/home/me"),
         )
         .unwrap();
         let task = &config.windows[0].panes[0];
@@ -238,7 +251,7 @@ mod tests {
         ] {
             for key in ["windows", "repo_windows"] {
                 let text = format!("{key} = {layout}");
-                let err = Config::parse(&text, Path::new("/home/me")).unwrap_err();
+                let err = parse_with_root(&text).unwrap_err();
                 assert!(
                     err.to_string().split_whitespace().any(|word| word == key),
                     "{text}: {err}"
@@ -254,10 +267,7 @@ mod tests {
             r#"windows = [{ panes = [{ command = "nvim", agent = { process = "omp", command = "omp", prompt_command = "omp" } }] }]"#,
             r#"windows = [{ panes = [{ comand = "nvim" }] }]"#,
         ] {
-            assert!(
-                Config::parse(text, Path::new("/home/me")).is_err(),
-                "{text}"
-            );
+            assert!(parse_with_root(text).is_err(), "{text}");
         }
     }
 }

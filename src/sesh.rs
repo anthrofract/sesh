@@ -240,6 +240,23 @@ impl Sesh {
         Ok((id, running))
     }
 
+    fn check_session_name(&self, kind: &str, name: &str) -> Result<()> {
+        if let Some((other_kind, other)) = self.session_conflict(name)
+            && (other_kind, other) != (kind, name)
+        {
+            let label = if kind == "task" { "Task" } else { "Repo" };
+            bail!(UserError(format!(
+                "{label} name '{name}' conflicts with {other_kind} '{other}'."
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn check_new_task(&self, id: &str) -> Result<()> {
+        self.check_session_name("task", id)?;
+        self.tasks.check_new_task(id)
+    }
+
     pub fn new_task(
         &mut self,
         runner: &Runner,
@@ -262,13 +279,7 @@ impl Sesh {
 
         let id = match name {
             Some(id) => {
-                if let Some((kind, other)) = self.session_conflict(id)
-                    && !(kind == "task" && other == id)
-                {
-                    bail!(UserError(format!(
-                        "Task name '{id}' conflicts with {kind} '{other}'."
-                    )));
-                }
+                self.check_session_name("task", id)?;
                 id.to_owned()
             }
             None => self
@@ -318,12 +329,15 @@ impl Sesh {
             .open(runner, name, target.path(), target.windows(&self.config))
     }
 
+    pub fn check_prompt(&self, name: &str) -> Result<()> {
+        check_agent(self.resolve_session(name)?.windows(&self.config))
+    }
+
     pub fn start(&self, runner: &Runner, name: &str, prompt: Option<&str>) -> Result<SessionInfo> {
         let target = self.resolve_session(name)?;
         let windows = target.windows(&self.config);
-        let mut panes = windows.iter().flat_map(|window| &window.panes);
-        if prompt.is_some() && !panes.any(Pane::is_agent) {
-            bail!(UserError("No agent pane is configured.".to_owned()));
+        if prompt.is_some() {
+            check_agent(windows)?;
         }
         self.multiplexer
             .start(runner, name, target.path(), windows, prompt)?;
@@ -348,6 +362,12 @@ impl Sesh {
         self.multiplexer.close(runner, name)
     }
 
+    pub fn check_repo_name(&self, name: &str) -> Result<()> {
+        self.check_session_name("repo", name)?;
+        self.repos.new_repo_index(name)?;
+        Ok(())
+    }
+
     pub fn clone_repo(
         &mut self,
         runner: &Runner,
@@ -355,14 +375,7 @@ impl Sesh {
         url: &str,
         name: Option<&str>,
     ) -> Result<RepoInfo> {
-        let resolved = name.unwrap_or_else(|| repo_name(url));
-        if let Some((kind, other)) = self.session_conflict(resolved)
-            && !(kind == "repo" && other == resolved)
-        {
-            bail!(UserError(format!(
-                "Repo name '{resolved}' conflicts with {kind} '{other}'."
-            )));
-        }
+        self.check_session_name("repo", name.unwrap_or_else(|| repo_name(url)))?;
         let repo = self.repos.clone_repo(runner, repo_root, url, name)?;
         Ok(RepoInfo::new(repo, false))
     }
@@ -370,6 +383,17 @@ impl Sesh {
     pub fn revision_targets(&self, repo: &str) -> Result<Vec<String>> {
         self.repos.get(repo)?.revision_targets()
     }
+}
+
+fn check_agent(windows: &[Window]) -> Result<()> {
+    if !windows
+        .iter()
+        .flat_map(|window| &window.panes)
+        .any(Pane::is_agent)
+    {
+        bail!(UserError("No agent pane is configured.".to_owned()));
+    }
+    Ok(())
 }
 
 fn session_entries<'a>(

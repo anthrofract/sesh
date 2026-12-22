@@ -116,7 +116,7 @@ impl Tasks {
         }
     }
 
-    pub fn new_task(&mut self, runner: &Runner, id: &str) -> Result<&Task> {
+    fn new_task_index(&self, id: &str) -> Result<usize> {
         if Path::new(id).file_name() != Some(id.as_ref())
             || id.starts_with('-')
             || id.contains(['.', ':', '$'])
@@ -125,10 +125,23 @@ impl Tasks {
                 "Invalid task id '{id}': must be a single directory name without '.', ':', '$', or a leading '-'."
             )));
         }
-        let index = match self.tasks.binary_search_by(|task| task.id().cmp(id)) {
+        match self.tasks.binary_search_by(|task| task.id().cmp(id)) {
             Ok(_) => bail!(UserError(format!("Task '{id}' already exists."))),
-            Err(index) => index,
-        };
+            Err(index) => Ok(index),
+        }
+    }
+
+    pub fn check_new_task(&self, id: &str) -> Result<()> {
+        self.new_task_index(id)?;
+        let path = self.tasks_dir.join(id);
+        if path.try_exists()? {
+            bail!(UserError(format!("'{}' already exists.", path.display())));
+        }
+        Ok(())
+    }
+
+    pub fn new_task(&mut self, runner: &Runner, id: &str) -> Result<&Task> {
+        let index = self.new_task_index(id)?;
         fs::create_dir_all(&self.tasks_dir)?;
         self.tasks_dir = self.tasks_dir.canonicalize()?;
         let path = self.tasks_dir.join(id);
@@ -154,15 +167,7 @@ impl Tasks {
     ) -> Result<&Task> {
         let task = self.get_mut(task_id)?;
         let name = repo.name();
-        if task.has_repo(name) {
-            bail!(UserError(format!(
-                "Task '{task_id}' already has repo '{name}' checked out."
-            )));
-        }
-        let path = task.checkout_path(name);
-        if path.try_exists()? {
-            bail!(UserError(format!("'{}' already exists.", path.display())));
-        }
+        let path = task.available_checkout_path(name)?;
         if let Err(err) = jj::add_workspace(runner, repo.path(), &path, task_id, revision) {
             if jj::is_secondary_workspace(&path) {
                 let _ = jj::forget_workspace(runner, &path, task_id);
@@ -250,6 +255,20 @@ impl Task {
 
     pub fn checkout_path(&self, repo: &str) -> PathBuf {
         self.path.join(repo)
+    }
+
+    pub fn available_checkout_path(&self, repo: &str) -> Result<PathBuf> {
+        if self.has_repo(repo) {
+            bail!(UserError(format!(
+                "Task '{}' already has repo '{repo}' checked out.",
+                self.id
+            )));
+        }
+        let path = self.checkout_path(repo);
+        if path.try_exists()? {
+            bail!(UserError(format!("'{}' already exists.", path.display())));
+        }
+        Ok(path)
     }
 
     pub fn has_repo(&self, repo: &str) -> bool {

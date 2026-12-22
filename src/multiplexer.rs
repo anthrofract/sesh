@@ -147,7 +147,7 @@ impl Multiplexer {
     ) -> Result<()> {
         let name = session_name(id);
         if self.0.exists(&name)? {
-            bail!(UserError(format!("Session '{id}' is already running.")));
+            bail!(UserError::session_running(id));
         }
         self.0.create(runner, &name, dir, windows, prompt)
     }

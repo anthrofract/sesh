@@ -5,6 +5,12 @@ use std::fmt;
 #[derive(Debug)]
 pub struct UserError(pub String);
 
+impl UserError {
+    pub fn session_running(name: &str) -> Self {
+        Self(format!("Session '{name}' is already running."))
+    }
+}
+
 impl fmt::Display for UserError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(&self.0)
