@@ -62,14 +62,14 @@ impl CommandTree {
             &[c, clone],
             Some(Message::Checkout { on_target: true }),
         );
-        tree.bind("Commands", "Delete", &[d], None);
-        tree.bind("Delete", "Session", &[d, d], Some(Message::DeleteSession));
         tree.bind(
-            "Delete",
+            "Checkout",
             "Drop repo from task",
-            &[d, KeyCode::Char('r')],
+            &[c, d],
             Some(Message::DropRepo),
         );
+        tree.bind("Commands", "Delete", &[d], None);
+        tree.bind("Delete", "Session", &[d, d], Some(Message::DeleteSession));
         tree.bind(
             "Delete",
             "Task",
